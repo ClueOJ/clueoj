@@ -29,6 +29,7 @@ from judge.utils.organization import get_organization_code_prefix, has_organizat
 from judge.utils.subscription import newsletter_id
 from judge.widgets import HeavyPreviewPageDownWidget, HeavySelect2MultipleWidget, HeavySelect2Widget, MartorWidget, \
     Select2MultipleWidget, Select2Widget
+from judge.widgets.statement import StatementFileInput
 
 TOTP_CODE_LENGTH = 6
 FREE_ORGANIZATION_PLAN_MESSAGE = _('Tổ chức đang sử dụng gói miễn phí, không thể sử dụng tính năng này')
@@ -183,15 +184,21 @@ class ProblemEditForm(ModelForm):
         required=False,
         validators=[FileExtensionValidator(allowed_extensions=settings.PDF_STATEMENT_SAFE_EXTS)],
         help_text=_('Maximum file size is %s.') % filesizeformat(settings.PDF_STATEMENT_MAX_FILE_SIZE),
-        widget=forms.FileInput(attrs={'accept': 'application/pdf'}),
+        widget=StatementFileInput(attrs={'accept': 'application/pdf'}),
         label=_('Statement file'),
     )
+    remove_statement = forms.BooleanField(required=False, initial=False, widget=forms.HiddenInput)
     required_css_class = 'required'
 
     def __init__(self, *args, **kwargs):
         self.org_pk = org_pk = kwargs.pop('org_pk', None)
         self.user = kwargs.pop('user', None)
         super(ProblemEditForm, self).__init__(*args, **kwargs)
+
+        if self.instance.pk and self.instance.pdf_url:
+            self.fields['statement_file'].widget.pdf_url = self.instance.absolute_pdf_url
+        else:
+            self.fields.pop('remove_statement')
 
         # Only superuser can attach exam tags to problems.
         if not (self.user and self.user.is_superuser):
@@ -247,6 +254,8 @@ class ProblemEditForm(ModelForm):
 
     def clean(self):
         cleaned_data = super().clean()
+        if cleaned_data.get('remove_statement') and self.files.get('statement_file') is not None:
+            self.add_error('statement_file', _('Choose one action: upload a new statement or remove the current statement.'))
         if not (self.user and self.user.is_superuser):
             cleaned_data.pop('exam_tags', None)
             cleaned_data.pop('is_official_test', None)

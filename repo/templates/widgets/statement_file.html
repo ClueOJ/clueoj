@@ -1,0 +1,12 @@
+{{ original_widget }}
+<div class="statement-file-actions">
+    <a href="{{ pdf_url }}" target="_blank" rel="noopener">{{ _('View current statement') }}</a>
+    <button type="button" class="button" id="toggle-remove-statement"
+            aria-pressed="false" aria-describedby="remove-statement-status"
+            data-remove-label="{{ _('Remove statement') }}"
+            data-undo-label="{{ _('Cancel statement removal') }}">{{ _('Remove statement') }}</button>
+</div>
+<div id="remove-statement-status" role="status" aria-live="polite">
+    <p class="helptext hidden">{{ _('Click Update to remove the statement. The original link will still work.') }}</p>
+    <p class="helptext hidden">{{ _('If readers still need the statement, make sure its text is visible before saving.') }}</p>
+</div>

@@ -1307,8 +1307,11 @@ class ProblemEdit(ProblemMixin, TitleMixin, UpdateView):
         return kwargs
 
     def save_statement(self, form, problem):
-        statement_file = form.files.get('statement_file', None)
-        if statement_file is not None:
+        statement_file = form.cleaned_data.get('statement_file')
+        if form.cleaned_data.get('remove_statement'):
+            # Clones and revision history may still reference the same file.
+            problem.pdf_url = ''
+        elif statement_file is not None:
             problem.pdf_url = pdf_statement_uploader(statement_file)
 
     def post(self, request, *args, **kwargs):
@@ -1324,7 +1327,8 @@ class ProblemEdit(ProblemMixin, TitleMixin, UpdateView):
                 form_lang_limit.save()
                 form_edit.save()
 
-                revisions.set_comment(_('Edited from site'))
+                revisions.set_comment(_('Removed the attached statement') if form.cleaned_data.get('remove_statement')
+                                      else _('Edited from site'))
                 revisions.set_user(self.request.user)
 
             return HttpResponseRedirect(reverse('problem_detail', args=[self.object.code]))

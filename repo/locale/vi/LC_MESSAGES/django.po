@@ -9861,3 +9861,24 @@ msgstr "Chọn trạng thái"
 #, python-format
 msgid "A source file named \"%(name)s\" already exists in this problem."
 msgstr "File mã nguồn tên \"%(name)s\" đã tồn tại trong bài này."
+
+msgid "View current statement"
+msgstr "Xem đề bài hiện tại"
+
+msgid "Remove statement"
+msgstr "Gỡ đề bài"
+
+msgid "Cancel statement removal"
+msgstr "Hủy gỡ đề bài"
+
+msgid "Click Update to remove the statement. The original link will still work."
+msgstr "Bấm Cập nhật để gỡ đề bài. Bạn vẫn có thể mở đề bài qua liên kết cũ."
+
+msgid "If readers still need the statement, make sure its text is visible before saving."
+msgstr "Nếu người đọc vẫn cần xem đề bài, hãy kiểm tra phần đề bài dạng văn bản trước khi lưu."
+
+msgid "Choose one action: upload a new statement or remove the current statement."
+msgstr "Chỉ chọn một thao tác: tải lên đề bài mới hoặc gỡ đề bài hiện tại."
+
+msgid "Removed the attached statement"
+msgstr "Đã gỡ đề bài đính kèm"

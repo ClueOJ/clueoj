@@ -7405,3 +7405,24 @@ msgstr "The milestone name cannot be blank."
 #. Exam reference score milestones
 msgid "Không bắt buộc. Hiện khi xem biểu tượng ⓘ cạnh tên mốc. Ví dụ: Điểm xét tuyển = Toán chung + Môn chuyên × 2."
 msgstr "Optional. Shown through the ⓘ icon beside the milestone name. Example: Admission score = General Mathematics + Specialized subject × 2."
+
+msgid "View current statement"
+msgstr "View current statement"
+
+msgid "Remove statement"
+msgstr "Remove statement"
+
+msgid "Cancel statement removal"
+msgstr "Cancel statement removal"
+
+msgid "Click Update to remove the statement. The original link will still work."
+msgstr "Click Update to remove the statement. The original link will still work."
+
+msgid "If readers still need the statement, make sure its text is visible before saving."
+msgstr "If readers still need the statement, make sure its text is visible before saving."
+
+msgid "Choose one action: upload a new statement or remove the current statement."
+msgstr "Choose one action: upload a new statement or remove the current statement."
+
+msgid "Removed the attached statement"
+msgstr "Removed the attached statement"

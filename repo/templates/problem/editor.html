@@ -8,6 +8,24 @@
 
     <script>
         $(function() {
+            var $removeStatement = $('#id_remove_statement');
+            var $removeButton = $('#toggle-remove-statement');
+            function updateRemovalState() {
+                var pending = String($removeStatement.val()).toLowerCase() === 'true';
+                $removeButton.attr('aria-pressed', String(pending)).text(
+                    $removeButton.attr(pending ? 'data-undo-label' : 'data-remove-label')
+                );
+                $('#remove-statement-status p').toggleClass('hidden', !pending);
+            }
+            if ($removeStatement.length && $removeButton.length) {
+                updateRemovalState();
+                $removeButton.on('click', function() {
+                    var pending = String($removeStatement.val()).toLowerCase() === 'true';
+                    $removeStatement.val(pending ? 'False' : 'True').trigger('change');
+                    updateRemovalState();
+                });
+            }
+
             {% if lang_limit_formset %}
                 $('#form_set tr').formset({
                     prefix: '{{ lang_limit_formset.prefix }}'
@@ -63,6 +81,14 @@
     <style>
         .hidden {
             display: none;
+        }
+
+        .statement-file-actions {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 0.5em;
+            margin-top: 0.5em;
         }
 
         .subtask-score-controls {
