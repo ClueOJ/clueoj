@@ -157,11 +157,13 @@
                             </li>
                             {% if contest.max_pending_submissions is not none %}
                                 <li>
-                                    {% trans trimmed count=contest.max_pending_submissions %}
-                                        This contest allows up to {{ count }} submission to be graded concurrently.
-                                    {% pluralize count %}
-                                        This contest allows up to {{ count }} submissions to be graded concurrently.
-                                    {% endtrans %}
+                                    {% filter trim|markdown('default') %}
+                                        {% trans trimmed count=contest.max_pending_submissions %}
+                                            This contest allows **up to {{ count }} submission** to be graded concurrently.
+                                        {% pluralize count %}
+                                            This contest allows **up to {{ count }} submissions** to be graded concurrently.
+                                        {% endtrans %}
+                                    {% endfilter %}
                                 </li>
                             {% endif %}
                         </ul>

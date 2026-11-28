@@ -4939,10 +4939,10 @@ msgstr ""
 
 #: templates/contest/contest.html
 #, python-format
-msgid "This contest allows up to %(count)s submission to be graded concurrently."
-msgid_plural "This contest allows up to %(count)s submissions to be graded concurrently."
-msgstr[0] "This contest allows up to %(count)s submission to be graded concurrently."
-msgstr[1] "This contest allows up to %(count)s submissions to be graded concurrently."
+msgid "This contest allows **up to %(count)s submission** to be graded concurrently."
+msgid_plural "This contest allows **up to %(count)s submissions** to be graded concurrently."
+msgstr[0] "This contest allows **up to %(count)s submission** to be graded concurrently."
+msgstr[1] "This contest allows **up to %(count)s submissions** to be graded concurrently."
 
 #: templates/contest/contest.html:169
 #, python-format
