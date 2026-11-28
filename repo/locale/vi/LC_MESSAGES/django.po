@@ -9882,3 +9882,9 @@ msgstr "Chỉ chọn một thao tác: tải lên đề bài mới hoặc gỡ đ
 
 msgid "Removed the attached statement"
 msgstr "Đã gỡ đề bài đính kèm"
+
+msgid "maximum pending submissions per user"
+msgstr "số bài chưa chấm xong tối đa mỗi người dùng"
+
+msgid "Maximum number of unfinished submissions per user, including queued and grading submissions. Leave blank to use the site limit. Enter a positive integer, such as 99 or 999, for a higher limit."
+msgstr "Số bài chưa chấm xong tối đa mỗi người dùng, gồm cả bài đang đợi và đang chấm. Để trống để dùng giới hạn chung của hệ thống. Nhập số nguyên dương, chẳng hạn 99 hoặc 999, để tăng giới hạn."

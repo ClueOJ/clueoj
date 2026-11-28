@@ -44,6 +44,10 @@ No production credentials or remote services are needed for the local deployment
 - User queue limits delay pending rows rather than flooding the judge. Celery works
   in groups of up to 25 admissions and reschedules remaining rows after 3 seconds.
   Different users can progress while a user's judge queue is full.
+- The destination contest's `max_pending_submissions` overrides the site queue
+  limit for each target user. Blank uses `DMOJ_SUBMISSION_LIMIT`; only positive
+  integers are accepted. The initiating superuser's permissions do not bypass a
+  target user's limit. See [contest submission limits](contest-submission-limits.md).
 
 ## Persistence and limits
 
