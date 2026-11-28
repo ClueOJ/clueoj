@@ -1,3 +1,5 @@
+from sys import maxsize
+
 from django.core.exceptions import ImproperlyConfigured
 from django.db.models import F, Q
 from django.http import Http404, JsonResponse
@@ -164,16 +166,40 @@ class ProblemSelect2View(Select2View):
 
 
 class MirrorProblemSelect2View(Select2View):
+    def get(self, request, *args, **kwargs):
+        self.term = kwargs.get('term', request.GET.get('term', ''))
+        page = request.GET.get('page') or '1'
+        if page == 'last':
+            return super().get(request, *args, **kwargs)
+        try:
+            page = int(page)
+        except ValueError as exc:
+            raise Http404() from exc
+        if not 1 <= page <= maxsize // self.paginate_by:
+            raise Http404()
+
+        start = (page - 1) * self.paginate_by
+        matches = list(self.get_queryset()[start:start + self.paginate_by + 1])
+        if page > 1 and not matches:
+            raise Http404()
+        return JsonResponse({
+            'results': [{'id': obj.pk, 'text': self.get_name(obj)} for obj in matches[:self.paginate_by]],
+            'more': len(matches) > self.paginate_by,
+        })
+
+    def get_name(self, obj):
+        return '%s - %s' % (obj.code, obj.name)
+
     def get_queryset(self):
         target_problem = None
         target_problem_id = self.request.GET.get('target')
         if target_problem_id and target_problem_id.isdigit():
-            target_problem = Problem.objects.filter(pk=int(target_problem_id)).first()
+            target_problem = Problem.objects.only('pk').filter(pk=int(target_problem_id)).first()
 
         return get_mirrorable_source_queryset(
             self.request.user,
             target_problem=target_problem,
-        ).filter(Q(code__icontains=self.term) | Q(name__icontains=self.term)).order_by('code')
+        ).filter(Q(code__icontains=self.term) | Q(name__icontains=self.term)).only('code', 'name').order_by('code')
 
 
 class ContestSelect2View(Select2View):

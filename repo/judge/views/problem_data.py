@@ -37,7 +37,7 @@ from judge.utils.problem_mirror import get_mirrorable_source_queryset, test_data
 from judge.utils.unicode import utf8text
 from judge.utils.views import TitleMixin, add_file_response, generic_message
 from judge.views.problem import ProblemMixin
-from judge.widgets import Select2Widget
+from judge.widgets import HeavySelect2Widget, Select2Widget
 
 mimetypes.init()
 mimetypes.add_type('application/x-yaml', '.yml')
@@ -384,9 +384,12 @@ class ProblemMirrorForm(ModelForm):
 
         target_problem = self.instance if (self.instance and self.instance.pk) else None
 
-        self.fields['mirror_of'].required = False
-        self.fields['mirror_of'].empty_label = gettext_lazy('None')
-        self.fields['mirror_of'].label_from_instance = lambda obj: '%s - %s' % (obj.code, obj.name)
+        source = self.fields['mirror_of']
+        source.required = False
+        source.empty_label = gettext_lazy('None')
+        source.label_from_instance = lambda obj: '%s - %s' % (obj.code, obj.name)
+        if target_problem is not None:
+            source.widget.data_url = '%s?target=%s' % (reverse('mirror_problem_select2'), target_problem.pk)
 
         if not self.is_bound:
             if _problem_has_external_problem(target_problem):
@@ -396,21 +399,15 @@ class ProblemMirrorForm(ModelForm):
             else:
                 self.initial['test_source'] = self.TEST_SOURCE_LOCAL
 
-        self.fields['mirror_of'].queryset = get_mirrorable_source_queryset(
+        source.queryset = get_mirrorable_source_queryset(
             self.user, target_problem=target_problem,
-        ).distinct()
+        )
         if target_problem is not None and target_problem.mirror_of_id is not None:
-            self.fields['mirror_of'].queryset = (
-                self.fields['mirror_of'].queryset | Problem.objects.filter(
+            source.queryset = (
+                source.queryset | Problem.objects.filter(
                     pk=target_problem.mirror_of_id, mirror_of__isnull=True, subtask_score_state='OFF',
                 ).exclude(external_problem__is_active=True).distinct()
             ).distinct()
-        choices = list(self.fields['mirror_of'].choices)
-        if choices and choices[0][0] in ('', None):
-            choices[0] = ('', gettext_lazy('None'))
-        else:
-            choices.insert(0, ('', gettext_lazy('None')))
-        self.fields['mirror_of'].choices = choices
 
     def clean_mirror_of(self):
         if self.data.get(self.add_prefix('test_source')) != self.TEST_SOURCE_MIRROR:
@@ -439,9 +436,10 @@ class ProblemMirrorForm(ModelForm):
         model = Problem
         fields = ('test_source', 'mirror_of')
         widgets = {
-            'mirror_of': Select2Widget(attrs={
+            'mirror_of': HeavySelect2Widget(data_view='mirror_problem_select2', attrs={
                 'style': 'width: 100%',
                 'data-allow-clear': 'true',
+                'data-ajax--delay': 250,
             }),
         }
         help_texts = {

@@ -10,6 +10,7 @@ from django.core.exceptions import ValidationError
 from django.core.files.base import ContentFile
 from django.db import close_old_connections, connection, transaction, DatabaseError
 from django.test import RequestFactory, TestCase, TransactionTestCase, skipUnlessDBFeature
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from judge.forms import ProblemEditForm
@@ -102,6 +103,52 @@ class SingleLevelMirrorTests(TestCase):
         self.assertEqual(response.status_code, 200)
         ids = {int(row['id']) for row in response.json()['results']}
         self.assertEqual(ids, {self.public.pk, self.private.pk, self.foreign.pk})
+
+    def test_select2_paginates_without_counting_all_matches(self):
+        roots = [create_problem(code='pagination_%02d' % i, is_public=True) for i in range(21)]
+        self.client.force_login(self.owner)
+        url = reverse('mirror_problem_select2')
+        params = {'target': self.target.pk, 'term': 'pagination'}
+
+        with CaptureQueriesContext(connection) as queries:
+            first = self.client.get(url, params).json()
+        self.assertEqual(first['results'], [
+            {'id': root.pk, 'text': '%s - %s' % (root.code, root.name)} for root in roots[:20]
+        ])
+        self.assertTrue(first['more'])
+        self.assertFalse(any('COUNT(' in query['sql'].upper() for query in queries))
+
+        last = self.client.get(url, {**params, 'page': 2}).json()
+        self.assertEqual([row['id'] for row in last['results']], [roots[20].pk])
+        self.assertFalse(last['more'])
+        self.assertEqual(self.client.get(url, {**params, 'page': 3}).status_code, 404)
+
+    def test_data_page_renders_only_the_saved_mirror_choice(self):
+        self.client.force_login(self.editor)
+        url = reverse('problem_data', args=[self.target.code])
+        response = self.client.get(url)
+        search_url = '%s?target=%s' % (reverse('mirror_problem_select2'), self.target.pk)
+        self.assertContains(response, 'data-ajax--url="%s"' % search_url)
+        self.assertNotContains(response, self.public.code)
+
+        self.grant()
+        response = self.client.get(url)
+        self.assertContains(response, '<option value="%s" selected>%s - %s</option>' % (
+            self.foreign.pk, self.foreign.code, self.foreign.name,
+        ), html=True)
+        self.assertNotContains(response, self.public.code)
+
+    def test_free_admin_sees_mirror_source_without_a_picker(self):
+        self.grant()
+        self.org.paid_until = date(2020, 1, 1)
+        self.org.save(update_fields=['paid_until'])
+        self.owner.profile.organizations.add(self.org)
+        self.client.force_login(self.owner)
+
+        response = self.client.get(reverse('problem_data', args=[self.target.code]))
+        self.assertContains(response, 'window.readonly_free_plan = true')
+        self.assertContains(response, '%s - %s' % (self.foreign.code, self.foreign.name))
+        self.assertNotContains(response, 'name="mirror-mirror_of"')
 
     def test_editor_can_apply_public_source_without_source_edit_or_download_permission(self):
         self.assertFalse(self.public.is_editable_by(self.owner))
