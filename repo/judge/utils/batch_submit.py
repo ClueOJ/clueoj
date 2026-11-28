@@ -1,5 +1,4 @@
 """Batch admission shares the Profile lock with normal submit/join/offline flows."""
-from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
@@ -7,6 +6,7 @@ from django.utils import timezone
 from judge.models import (Contest, ContestParticipation, ContestProblem, ContestSubmission,
                           Language, Profile, Submission, SubmissionBatchItem, SubmissionSource)
 from judge.utils.exam_offline import active_attempt, finish_attempt
+from judge.utils.submission_limits import submission_queue_full
 
 
 class QueueFull(Exception):
@@ -84,8 +84,7 @@ def admit_item(item_id):
             user__username=item.username).first()
         contest = Contest.objects.get(pk=item.batch.contest_id)
         profile, participation, cp, language, changes = validate_item(contest, item, profile)
-        if not profile.user.has_perm('judge.spam_submission') and Submission.objects.filter(
-                user=profile, rejudged_date__isnull=True).exclude(status__in=['D', 'IE', 'CE', 'AB']).count() >= settings.DMOJ_SUBMISSION_LIMIT:
+        if submission_queue_full(profile, contest=contest):
             raise QueueFull()
         # No state changes until every admission check passes.
         attempt = active_attempt(profile.pk)

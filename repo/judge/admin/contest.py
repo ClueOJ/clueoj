@@ -107,6 +107,8 @@ class ContestAnnouncementInline(admin.StackedInline):
 class ContestForm(ModelForm):
     def __init__(self, *args, **kwargs):
         super(ContestForm, self).__init__(*args, **kwargs)
+        if 'max_pending_submissions' in self.fields:
+            self.fields['max_pending_submissions'].widget.attrs['min'] = 1
         if 'rate_exclude' in self.fields:
             if self.instance and self.instance.id:
                 self.fields['rate_exclude'].queryset = \
@@ -146,7 +148,7 @@ class ContestAdmin(NoBatchDeleteMixin, VersionAdmin):
                                     'hide_problem_tags', 'hide_problem_authors', 'show_short_display',
                                     'run_pretests_only', 'has_hidden_subtasks', 'show_number_of_submission', 'offline_mode', 'locked_after', 'scoreboard_visibility',
                                     'ranking_access_code', 'scoreboard_cache_timeout', 'show_submission_list',
-                                    'points_precision', 'banned_judges')}),
+                                    'points_precision', 'banned_judges', 'max_pending_submissions')}),
         (_('Scheduling'), {'fields': ('start_time', 'end_time', 'registration_start', 'registration_end',
                                       'time_limit')}),
         (_('Details'), {'fields': ('description', 'og_image', 'logo_override_image', 'tags', 'summary')}),
@@ -191,6 +193,8 @@ class ContestAdmin(NoBatchDeleteMixin, VersionAdmin):
 
     def get_readonly_fields(self, request, obj=None):
         readonly = []
+        if not request.user.is_superuser:
+            readonly += ['max_pending_submissions']
         if not request.user.has_perm('judge.contest_rating'):
             readonly += ['is_rated', 'rate_all', 'rate_exclude']
         if not request.user.has_perm('judge.lock_contest'):

@@ -3,6 +3,7 @@ import uuid
 from datetime import timedelta
 from unittest.mock import patch
 
+from django.contrib.auth.models import Permission
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.test import RequestFactory, TestCase, override_settings
 from django.urls import reverse
@@ -147,6 +148,34 @@ class BatchSubmitTests(CommonDataMixin, TestCase):
             admit_item(self.item().pk)
         attempt.refresh_from_db()
         self.assertIsNone(attempt.ended_at)
+
+    def test_batch_uses_destination_limit_before_switching_contests(self):
+        other = create_contest_participation(contest='other', user='normal')
+        other.contest.max_pending_submissions = 1
+        other.contest.save()
+        Profile.objects.filter(pk=self.profile.pk).update(current_contest=other)
+        self.contest.max_pending_submissions = 3
+        self.contest.save()
+        for _ in range(2):
+            Submission.objects.create(user=self.profile, problem=self.problem, language=self.language)
+        sub = admit_item(self.item().pk)
+        self.assertEqual(sub.contest_object_id, self.contest.pk)
+        with self.assertRaises(QueueFull):
+            admit_item(self.item().pk)
+
+    def test_batch_creator_permission_does_not_bypass_target_user_limit(self):
+        self.contest.max_pending_submissions = 1
+        self.contest.save()
+        admit_item(self.item().pk)
+        with self.assertRaises(QueueFull):
+            admit_item(self.item().pk)
+
+    def test_batch_target_permission_bypasses_contest_limit(self):
+        self.users['normal'].user_permissions.add(Permission.objects.get(codename='spam_submission'))
+        self.contest.max_pending_submissions = 1
+        self.contest.save()
+        admit_item(self.item().pk)
+        self.assertIsNotNone(admit_item(self.item().pk))
 
     def test_pypy_and_wrong_problem_or_language(self):
         item = self.item(language_key='PYPY3', path='sources/normal/tet.py', source='print(1)')

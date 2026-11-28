@@ -93,6 +93,13 @@ class Contest(models.Model):
     registration_end = models.DateTimeField(verbose_name=_('registration end time'),
                                             blank=True, null=True, default=None)
     time_limit = models.DurationField(verbose_name=_('time limit'), blank=True, null=True)
+    max_pending_submissions = models.PositiveIntegerField(
+        verbose_name=_('maximum pending submissions per user'), null=True, blank=True, default=None,
+        validators=[MinValueValidator(1)],
+        help_text=_('Maximum number of unfinished submissions per user, including queued and grading submissions. '
+                    'Leave blank to use the site limit. '
+                    'Enter a positive integer, such as 99 or 999, for a higher limit.'),
+    )
     frozen_last_minutes = models.IntegerField(verbose_name=_('frozen last minutes'), default=0,
                                               help_text=_('If set, the scoreboard will be frozen for the last X '
                                                           'minutes. Only available for ICPC and VNOJ format.'))
@@ -558,6 +565,12 @@ class Contest(models.Model):
                 rate_contest(contest)
 
     class Meta:
+        constraints = [
+            models.CheckConstraint(
+                check=Q(max_pending_submissions__isnull=True) | Q(max_pending_submissions__gte=1),
+                name='contest_pending_limit_positive',
+            ),
+        ]
         permissions = (
             ('see_private_contest', _('See private contests')),
             ('edit_own_contest', _('Edit own contests')),

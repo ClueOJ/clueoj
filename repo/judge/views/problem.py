@@ -44,6 +44,7 @@ from judge.utils.pdfoid import PDF_RENDERING_ENABLED, render_pdf
 from judge.utils.problems import hot_problems, user_attempted_ids, \
     user_completed_ids
 from judge.utils.strings import safe_float_or_none, safe_int_or_none
+from judge.utils.submission_limits import submission_queue_full
 from judge.utils.tickets import own_ticket_filter
 from judge.utils.views import QueryStringSortMixin, SingleObjectFormView, TitleMixin, add_file_response, generic_message
 from judge.views.widgets import pdf_statement_uploader, submission_uploader
@@ -805,11 +806,9 @@ class ProblemSubmit(LoginRequiredMixin, ProblemMixin, TitleMixin, SingleObjectFo
 
     @locked_submission
     def form_valid(self, form):
-        if (
-            not self.request.user.has_perm('judge.spam_submission') and
-            Submission.objects.filter(user=self.request.profile, rejudged_date__isnull=True)
-                              .exclude(status__in=['D', 'IE', 'CE', 'AB']).count() >= settings.DMOJ_SUBMISSION_LIMIT
-        ):
+        contest_problem = self.contest_problem
+        contest = self.request.profile.current_contest.contest if contest_problem is not None else None
+        if submission_queue_full(self.request.profile, contest=contest):
             return HttpResponse(format_html('<h1>{0}</h1>', _('You submitted too many submissions.')), status=429)
         if self.has_external_problem():
             if not getattr(self.object, 'is_external', False):
@@ -852,11 +851,10 @@ class ProblemSubmit(LoginRequiredMixin, ProblemMixin, TitleMixin, SingleObjectFo
             self.new_submission = form.save(commit=False)
             self.new_submission.offline_hidden = self.offline_problem is not None
 
-            contest_problem = self.contest_problem
             if contest_problem is not None:
                 # Use the contest object from current_contest.contest because we already use it
                 # in profile.update_contest().
-                self.new_submission.contest_object = self.request.profile.current_contest.contest
+                self.new_submission.contest_object = contest
                 if self.request.profile.current_contest.live:
                     self.new_submission.locked_after = self.new_submission.contest_object.locked_after
                 self.new_submission.save()
