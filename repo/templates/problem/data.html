@@ -1316,12 +1316,16 @@
             <tr id="mirror-source-row"{% if test_source_mode != 'mirror' %} style="display: none;"{% endif %}>
                 <th>{{ _('Mirror test archive source') }}</th>
                 <td>
-                    {{ mirror_form.mirror_of }}
-                    {% if mirror_form.mirror_of.help_text %}
-                        <br>
-                        <span class="helptext">{{ mirror_form.mirror_of.help_text }}</span>
+                    {% if is_readonly_free_plan %}
+                        {% if mirror_source %}{{ mirror_source.code }} - {{ mirror_source.name }}{% endif %}
+                    {% else %}
+                        {{ mirror_form.mirror_of }}
+                        {% if mirror_form.mirror_of.help_text %}
+                            <br>
+                            <span class="helptext">{{ mirror_form.mirror_of.help_text }}</span>
+                        {% endif %}
+                        {{ mirror_form.mirror_of.errors }}
                     {% endif %}
-                    {{ mirror_form.mirror_of.errors }}
                 </td>
             </tr>
             </tbody>
