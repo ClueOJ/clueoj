@@ -5247,6 +5247,12 @@ msgstr ""
 msgid "There is **no submission limit** for any of these problems."
 msgstr "Kỳ thi này **không giới hạn** số lần nộp bài."
 
+#: templates/contest/contest.html
+#, python-format
+msgid "This contest allows up to %(count)s submission to be graded concurrently."
+msgid_plural "This contest allows up to %(count)s submissions to be graded concurrently."
+msgstr[0] "Kỳ thi này cho phép tối đa %(count)s bài nộp được chấm đồng thời."
+
 #: templates/contest/contest.html:161
 #, python-format
 msgid "The contest format is **%(format)s**."

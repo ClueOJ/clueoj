@@ -7,6 +7,10 @@ the value as read-only, even if they have every contest permission. The field
 does not appear in the website's contest create/edit forms, including for
 superusers. Submitted values outside the permitted admin form are ignored.
 
+When the contest settings summary is enabled, an explicitly configured limit is
+shown immediately after the per-problem submission-cap notice, in the viewer's
+language. Inherited site limits do not add a notice.
+
 - Blank (`NULL`) uses the current `DMOJ_SUBMISSION_LIMIT` site setting (default 2).
 - A positive integer sets the limit, including values such as 99 or 999.
 - Zero, negative values and non-integer form input are rejected. There is no
