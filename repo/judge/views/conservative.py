@@ -38,9 +38,9 @@ class ConservativeControls(ContestMixin, SingleObjectMixin, View):
                 stop(self.object.pk)
             elif action == 'visibility':
                 value = request.POST.get('show_conservative_ranking')
-                if value not in ('0', '1'):
+                if value not in {str(choice) for choice, _label in Contest.CONSERVATIVE_VISIBILITY}:
                     raise ValidationError(_('Invalid visibility setting.'))
-                Contest.objects.filter(pk=self.object.pk).update(show_conservative_ranking=value == '1')
+                Contest.objects.filter(pk=self.object.pk).update(conservative_visibility=int(value))
                 transaction.on_commit(lambda: invalidate(self.object.pk, force=True))
                 messages.success(request, _('Conservative Ranking visibility saved.'))
             else:
@@ -63,19 +63,19 @@ class ConservativeRanking(ContestRankingBase):
         return bool(self.object.frozen_last_minutes and self.object._now >= self.object.frozen_time and not self.can_edit)
 
     def check_can_see_own_scoreboard(self):
-        if not self.object.can_see_conservative_ranking(self.request.user):
+        if not self.object.can_see_conservative_ranking(self.request.user, public_link=self.public_link):
             raise Http404()
 
     def get_rendered_ranking_table(self):
         contest = self.object
-        own_only = not self.public_link and not contest.can_see_full_scoreboard(self.request.user)
+        own_only = not self.public_link and not contest.can_see_full_conservative_ranking(self.request.user)
         show_virtual = not self.public_link and self.request.GET.get('show_virtual') == 'true'
         version = cache.get('conservative:version:%s' % contest.pk, 'initial')
         scope = self.request.user.pk if own_only or self.can_edit else 'public'
         key = 'conservative:table:%s:%s:%s:%s:%s:%s:%s:%s:%s:%s' % (
             contest.pk, contest.conservative_revision, version, scope, self.is_frozen,
             show_virtual, self.request.LANGUAGE_CODE, contest.conservative_state,
-            str(contest.has_hidden_subtasks) + str(contest.show_conservative_ranking) + (
+            str(contest.has_hidden_subtasks) + str(contest.conservative_visibility) + (
                 contest.frozen_time.isoformat() if self.is_frozen else ''), SCORING_VERSION)
         # Administrative cells contain CSRF tokens; never share/cache them.
         lock_owned = False
@@ -185,12 +185,6 @@ class PublicConservativeRanking(ConservativeRanking):
     @property
     def can_edit(self):
         return False
-
-    def check_can_see_own_scoreboard(self):
-        if (not self.object.show_scoreboard or self.object.offline_mode or self.object.conservative_state == 'OFF'):
-            raise Http404()
-        if not self.object.show_conservative_ranking and not self.object.is_conservative_organizer(self.request.user):
-            raise Http404()
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)

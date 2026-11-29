@@ -75,7 +75,7 @@ class ConservativeTests(CommonDataMixin, TestCase):
 
     def test_defaults_off_and_empty(self):
         self.assertEqual(self.contest.conservative_state, 'OFF')
-        self.assertTrue(self.contest.show_conservative_ranking)
+        self.assertEqual(self.contest.conservative_visibility, Contest.CONSERVATIVE_VISIBLE)
         self.assertEqual(self.problem.conservative_config, {})
 
     def test_mirror_inherits_root_dependencies_and_rejects_separate_defaults(self):
@@ -541,10 +541,54 @@ class ConservativeTests(CommonDataMixin, TestCase):
             self.assertContains(response, reverse('submission_status', args=[own.pk]))
             self.assertContains(response, reverse('submission_status', args=[other.pk]))
 
+    def test_own_only_conservative_ignores_open_normal_scoreboard(self):
+        own, _ = self.submit(((1, 0), (1, 1), (1, 1)))
+        other_user = create_user(username='other_own_only_viewer')
+        other_part = create_contest_participation(contest=self.contest, user=other_user.profile)
+        other, other_cs = self.submit()
+        Submission.objects.filter(pk=other.pk).update(user=other_user.profile)
+        ContestSubmission.objects.filter(pk=other_cs.pk).update(participation=other_part)
+        self.build()
+        self.contest.view_contest_scoreboard.add(self.users['normal'].profile)
+        Contest.objects.filter(pk=self.contest.pk).update(conservative_visibility=Contest.CONSERVATIVE_OWN)
+        url = reverse('contest_conservative', args=[self.contest.key])
+        other_submission = reverse('submission_status', args=[other.pk])
+        public_link = ContestPublicRankingLink.create_for(self.contest)
+        public_url = reverse('public_conservative_ranking', args=[public_link.token])
+
+        self.client.force_login(self.users['normal'])
+        for query in ('', '?raw', '?raw&show_virtual=true'):
+            response = self.client.get(url + query)
+            self.assertContains(response, '???')
+            self.assertContains(response, '<td class="user-points">80</td>', html=True)
+            self.assertContains(response, reverse('submission_status', args=[own.pk]))
+            self.assertNotContains(response, other_submission)
+        self.assertEqual(self.client.get(public_url + '?raw').status_code, 404)
+        self.assertContains(self.client.get(reverse('contest_ranking', args=[self.contest.key]) + '?raw'),
+                            other_user.username)
+
+        self.client.force_login(other_user)
+        response = self.client.get(url + '?raw')
+        self.assertContains(response, '???')
+        self.assertContains(response, other_submission)
+        self.assertNotContains(response, reverse('submission_status', args=[own.pk]))
+
+        self.client.force_login(self.users['superuser'])
+        response = self.client.get(url + '?raw')
+        self.assertContains(response, other_submission)
+        self.assertNotContains(response, '???')
+
+        self.client.logout()
+        for viewer in (None, create_user(username='conservative_nonparticipant')):
+            if viewer:
+                self.client.force_login(viewer)
+            self.assertContains(self.client.get(url + '?raw'), 'No such contest')
+            self.assertNotContains(self.client.get(reverse('contest_view', args=[self.contest.key])), url)
+
     def test_hidden_ranking_allows_only_authors_curators_and_superusers(self):
         self.submit()
         self.build()
-        Contest.objects.filter(pk=self.contest.pk).update(show_conservative_ranking=False)
+        Contest.objects.filter(pk=self.contest.pk).update(conservative_visibility=Contest.CONSERVATIVE_HIDDEN)
         author = create_user(username='conservative_author')
         curator = create_user(username='conservative_curator')
         editor = create_user(username='conservative_global_editor', user_permissions=('edit_all_contest',))
@@ -578,7 +622,7 @@ class ConservativeTests(CommonDataMixin, TestCase):
         self.build()
         author = self.users['normal']
         self.contest.authors.add(author.profile)
-        Contest.objects.filter(pk=self.contest.pk).update(show_conservative_ranking=False,
+        Contest.objects.filter(pk=self.contest.pk).update(conservative_visibility=Contest.CONSERVATIVE_HIDDEN,
             offline_mode=True, start_time=timezone.now()+timedelta(days=1))
         self.client.force_login(author)
         url = reverse('contest_conservative', args=[self.contest.key])
@@ -607,21 +651,22 @@ class ConservativeTests(CommonDataMixin, TestCase):
         self.assertContains(self.client.get(public_url+'?raw'), 'id="ranking-table"')
         self.client.force_login(self.users['superuser'])
         controls = reverse('contest_conservative_controls', args=[self.contest.key])
-        for value in ('0', '1'):
+        values = (Contest.CONSERVATIVE_OWN, Contest.CONSERVATIVE_HIDDEN, Contest.CONSERVATIVE_VISIBLE)
+        for value in values:
             with patch('judge.tasks.conservative.build_conservative.delay') as build, \
                     self.captureOnCommitCallbacks(execute=True):
-                response = self.client.post(controls, {'action': 'visibility', 'show_conservative_ranking': value})
+                response = self.client.post(controls, {'action': 'visibility', 'show_conservative_ranking': str(value)})
             self.assertEqual(response.status_code, 302)
             build.assert_not_called()
             self.contest.refresh_from_db()
-            self.assertEqual(self.contest.show_conservative_ranking, value == '1')
+            self.assertEqual(self.contest.conservative_visibility, value)
             self.assertEqual((self.contest.conservative_revision, self.contest.conservative_config), before)
             self.assertEqual(self.contest.conservative_state, 'ON')
             # Authenticated organizers retain access, including through a token.
             self.assertContains(self.client.get(normal_url+'?raw'), 'id="ranking-table"')
             self.assertContains(self.client.get(public_url+'?raw'), 'id="ranking-table"')
             self.client.logout()
-            if value == '0':
+            if value != Contest.CONSERVATIVE_VISIBLE:
                 self.assertNotContains(self.client.get(normal_url+'?raw'), 'id="ranking-table"')
                 self.assertEqual(self.client.get(public_url+'?raw').status_code, 404)
                 self.assertNotContains(self.client.get(reverse('public_ranking', args=[link.token])), public_url)
@@ -635,10 +680,10 @@ class ConservativeTests(CommonDataMixin, TestCase):
         self.build()
         self.client.force_login(self.users['superuser'])
         url = reverse('contest_conservative_controls', args=[self.contest.key])
-        for value in ('invalid', ''):
+        for value in ('invalid', '', '3'):
             self.client.post(url, {'action': 'visibility', 'show_conservative_ranking': value})
             self.contest.refresh_from_db()
-            self.assertTrue(self.contest.show_conservative_ranking)
+            self.assertEqual(self.contest.conservative_visibility, Contest.CONSERVATIVE_VISIBLE)
         stop(self.contest.pk)
         self.assertNotContains(self.client.get(reverse('contest_conservative', args=[self.contest.key])+'?raw'),
                               'id="ranking-table"')
@@ -649,8 +694,10 @@ class ConservativeTests(CommonDataMixin, TestCase):
         response = self.client.get(url)
         self.assertContains(response, 'name="show_conservative_ranking"')
         self.assertContains(response, '<option value="1" selected>Yes</option>', html=True)
-        Contest.objects.filter(pk=self.contest.pk).update(show_conservative_ranking=False)
+        Contest.objects.filter(pk=self.contest.pk).update(conservative_visibility=Contest.CONSERVATIVE_HIDDEN)
         self.assertContains(self.client.get(url), '<option value="0" selected>No</option>', html=True)
+        Contest.objects.filter(pk=self.contest.pk).update(conservative_visibility=Contest.CONSERVATIVE_OWN)
+        self.assertContains(self.client.get(url), '<option value="2" selected>Only me</option>', html=True)
         user = create_user(username='conservative_edit_own', user_permissions=('edit_own_contest',))
         self.contest.authors.add(user.profile)
         self.client.force_login(user)

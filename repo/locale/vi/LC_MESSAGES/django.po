@@ -9825,8 +9825,12 @@ msgid "Show Conservative Ranking"
 msgstr "Hiển thị Conservative Ranking"
 
 #. Conservative Ranking visibility
-msgid "Yes: viewers have the same access and ranking scope as Rankings. No: only contest authors, curators and superusers can view Conservative Ranking."
-msgstr "Có: quyền xem và phạm vi dữ liệu giống Bảng xếp hạng. Không: chỉ authors, curators của kỳ thi và superuser được xem Conservative Ranking."
+msgid "Only me"
+msgstr "Chỉ bản thân"
+
+#. Conservative Ranking visibility
+msgid "With Only me, contestants see their own Conservative scores with their rank hidden. With No, only contest authors, curators and superusers can view Conservative Ranking. With Yes, access follows Rankings."
+msgstr "Ở chế độ Chỉ bản thân, thí sinh xem điểm Conservative của mình và thứ hạng được ẩn. Ở chế độ Không, chỉ tác giả, curator của kỳ thi và superuser được xem Conservative Ranking. Ở chế độ Có, quyền xem giống Bảng xếp hạng."
 
 #. Conservative Ranking visibility
 msgid "Save visibility"

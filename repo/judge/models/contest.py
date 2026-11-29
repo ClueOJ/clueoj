@@ -73,6 +73,14 @@ class Contest(models.Model):
         (SCOREBOARD_AFTER_CONTEST, _('Hidden for duration of contest')),
         (SCOREBOARD_AFTER_PARTICIPATION, _('Hidden for duration of participation')),
     )
+    CONSERVATIVE_HIDDEN = 0
+    CONSERVATIVE_VISIBLE = 1
+    CONSERVATIVE_OWN = 2
+    CONSERVATIVE_VISIBILITY = (
+        (CONSERVATIVE_HIDDEN, _('No')),
+        (CONSERVATIVE_OWN, _('Only me')),
+        (CONSERVATIVE_VISIBLE, _('Yes')),
+    )
     key = models.CharField(max_length=32, verbose_name=_('contest id'), unique=True,
                            validators=[RegexValidator('^[a-z0-9_]+$', _('Contest id must be ^[a-z0-9_]+$'))])
     name = models.CharField(max_length=100, verbose_name=_('contest name'), db_index=True)
@@ -196,7 +204,9 @@ class Contest(models.Model):
                                    help_text=_('Official ranking exported from CMS in CSV format.'))
     conservative_state = models.CharField(max_length=10, default='OFF', editable=False,
         choices=(('OFF', _('Off')), ('BUILDING', _('Building')), ('ON', _('On')), ('FAILED', _('Failed'))))
-    show_conservative_ranking = models.BooleanField(default=True, editable=False)
+    conservative_visibility = models.PositiveSmallIntegerField(
+        choices=CONSERVATIVE_VISIBILITY, default=CONSERVATIVE_VISIBLE, editable=False,
+    )
     conservative_revision = models.PositiveIntegerField(default=0, editable=False)
     conservative_config = models.JSONField(default=dict, blank=True, editable=False)
     conservative_progress = models.JSONField(default=dict, blank=True, editable=False)
@@ -289,12 +299,26 @@ class Contest(models.Model):
     def is_conservative_organizer(self, user):
         return user.is_authenticated and (user.is_superuser or user.profile.id in self.editor_ids)
 
-    def can_see_conservative_ranking(self, user):
+    def can_see_conservative_ranking(self, user, public_link=False):
         if self.conservative_state == 'OFF':
             return False
-        if not self.show_conservative_ranking:
+        if public_link and (not self.show_scoreboard or self.offline_mode):
+            return False
+        if self.conservative_visibility == self.CONSERVATIVE_HIDDEN:
             return self.is_conservative_organizer(user)
+        if self.conservative_visibility == self.CONSERVATIVE_OWN:
+            return self.is_conservative_organizer(user) or (
+                not public_link and not self.offline_mode and self.can_join and user.is_authenticated
+                and self.users.filter(user=user.profile, virtual__gte=ContestParticipation.LIVE).exists()
+            )
+        if public_link:
+            return True
         return self.can_see_own_scoreboard(user) and (not self.offline_mode or self.is_editable_by(user))
+
+    def can_see_full_conservative_ranking(self, user):
+        if self.conservative_visibility != self.CONSERVATIVE_VISIBLE:
+            return self.is_conservative_organizer(user)
+        return self.can_see_full_scoreboard(user)
 
     def can_see_full_submission_list(self, user):
         """Logic:
