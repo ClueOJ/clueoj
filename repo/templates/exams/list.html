@@ -1,148 +1,54 @@
 {% extends "base.html" %}
 
 {% block title_row %}
-    <h2>{{ _('Đề thi') }}</h2>
+    <h2>{{ _('Exam library') }}</h2>
 {% endblock %}
 
 {% block body %}
-    <div class="content-description">
-        <form method="get" class="exam-filters-simple">
-            <input type="hidden" name="compare_milestones" value="{{ 1 if filters.compare_milestones else 0 }}">
-            <div class="exam-filters-grid">
-                <label class="exam-filter-field exam-filter-field-keyword">
-                    <span>{{ _('Từ khóa') }}</span>
-                    <input type="text" name="keyword" value="{{ filters.keyword }}"
-                           placeholder="{{ _('Tìm theo tên đề, note...') }}">
-                </label>
-
-                <label class="exam-filter-field">
-                    <span>{{ _('Danh mục') }}</span>
-                    <select name="exam_category">
-                        {% for value, label in category_choices %}
-                            <option value="{{ value }}" {% if filters.exam_category == value %}selected{% endif %}>{{ label }}</option>
-                        {% endfor %}
-                    </select>
-                </label>
-
-                <label class="exam-filter-field">
-                    <span>{{ _('Scope') }}</span>
-                    <select name="province">
-                        {% for value, label in province_choices %}
-                            <option value="{{ value }}" {% if filters.province == value %}selected{% endif %}>{{ label }}</option>
-                        {% endfor %}
-                    </select>
-                </label>
-
-                <label class="exam-filter-field">
-                    <span>{{ _('Host location') }}</span>
-                    <select name="host_location">
-                        {% for value, label in host_location_choices %}
-                            <option value="{{ value }}" {% if filters.host_location == value %}selected{% endif %}>{{ label }}</option>
-                        {% endfor %}
-                    </select>
-                </label>
-
-                <label class="exam-filter-field">
-                    <span>{{ _('Năm') }}</span>
-                    <select name="year">
-                        {% for value, label in year_choices %}
-                            <option value="{{ value }}" {% if filters.year == value %}selected{% endif %}>{{ label }}</option>
-                        {% endfor %}
-                    </select>
-                </label>
-
-                <div class="exam-filter-actions">
-                    <button type="submit">{{ _('Lọc đề') }}</button>
-                    <a href="?" class="exam-filter-reset">{{ _('Xóa lọc') }}</a>
-                </div>
+    <div class="exam-library">
+        {% if not show_results or filters.exam_category %}
+            <div class="exam-library-toolbar">
+                <form method="get" action="{{ url('exams_list') }}" class="exam-library-search" role="search">
+                    <input type="hidden" name="view" value="list">
+                    <input type="search" name="keyword" aria-label="{{ _('Search the exam library') }}"
+                           placeholder="{{ _('Search the exam library') }}">
+                    <button type="submit">{{ _('Find exams') }}</button>
+                </form>
+                <a href="{{ all_exams_url }}" class="exam-filter-reset">{{ _('View all exams') }}</a>
             </div>
-        </form>
-
-        <form method="get" class="exam-quick-toggle-form">
-            <input type="hidden" name="keyword" value="{{ filters.keyword }}">
-            <input type="hidden" name="exam_category" value="{{ filters.exam_category }}">
-            <input type="hidden" name="province" value="{{ filters.province }}">
-            <input type="hidden" name="host_location" value="{{ filters.host_location }}">
-            <input type="hidden" name="year" value="{{ filters.year }}">
-            <label class="exam-filter-checkbox">
-                <input type="checkbox" name="hide_completed" value="1"
-                       {% if filters.hide_completed %}checked{% endif %}
-                       onchange="this.form.submit()">
-                <span>{{ _('Ẩn đề đã hoàn thành') }}</span>
-            </label>
-            <div>
-            <input type="hidden" name="compare_milestones" value="0">
-            <label class="exam-filter-checkbox">
-                <input type="checkbox" name="compare_milestones" value="1"
-                       {% if filters.compare_milestones %}checked{% endif %}
-                       onchange="this.form.submit()">
-                <span>{{ _('Đối chiếu mốc điểm') }}</span>
-            </label>
-            </div>
-        </form>
-
-        <p class="exam-summary-line">
-            <span><b>{{ _('Trang') }}:</b> {{ current_page }}/{{ total_pages }}</span>
-        </p>
-
-        {% if page_obj.has_other_pages() %}
-            <div class="top-pagination-bar">{% include "list-pages.html" %}</div>
         {% endif %}
 
-        <div class="h-scrollable-table">
-            <table class="table striped exam-list-table">
-                <thead>
-                    <tr>
-                        <th>{{ _('Đề thi') }}</th>
-                        <th class="exam-progress-column">{{ _('Tiến độ của bạn') }}</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {% for item in items %}
-                        <tr>
-                            <td class="exam-title-cell">
-                                <a href="{{ item.detail_url }}" class="exam-title-link">{{ item.name }}</a>
-                                {% if item.meta_line %}
-                                    <div class="exam-title-meta">{{ item.meta_line }}</div>
-                                {% endif %}
-                                <div class="exam-title-meta">
-                                    <b>{{ _('Ngày thi') }}:</b> {{ item.exam_date_display }}
-                                    {% if item.host_location %} · <b>{{ _('Held in') }}:</b> {{ item.host_location }}{% endif %}
-                                </div>
-                            </td>
-                            <td class="exam-progress-cell">
-                                {% if item.user_progress %}
-                                    <div class="exam-user-progress">
-                                        <div class="exam-user-progress-track">
-                                            <div class="exam-user-progress-fill" style="width: {{ item.user_progress.percent_css }}%;"></div>
-                                        </div>
-                                        <div class="exam-user-progress-text">{{ item.user_progress.text }}</div>
-                                    </div>
-                                {% else %}
-                                    <span class="exam-user-progress-empty">-</span>
-                                {% endif %}
-                                {% if item.get('score_reference_view') %}
-                                    <div class="exam-user-progress-text">
-                                        {% if item.score_reference_view.highest_reached %}
-                                            {{ _('Mốc cao nhất đạt được:') }} <strong>{{ item.score_reference_view.highest_reached.label }}</strong>
-                                        {% else %}
-                                            {{ _('Có mốc điểm tham khảo') }}
-                                        {% endif %}
-                                    </div>
-                                {% endif %}
-                            </td>
-                        </tr>
-                    {% else %}
-                        <tr>
-                            <td colspan="2" class="exam-empty-state"><i>{{ _('Không có đề phù hợp bộ lọc.') }}</i></td>
-                        </tr>
-                    {% endfor %}
-                </tbody>
-            </table>
-        </div>
-
-        {% if page_obj.has_other_pages() %}
-            <div class="bottom-pagination-bar">{% include "list-pages.html" %}</div>
+        {% if show_results %}
+            <section aria-labelledby="exam-results-title">
+                <div class="exam-results-heading">
+                    <h3 id="exam-results-title">{{ filters.exam_category or _('All exams') }}</h3>
+                    <span>
+                        {% trans trimmed count=result_count %}
+                            {{ count }} exam
+                        {% pluralize %}
+                            {{ count }} exams
+                        {% endtrans %}
+                    </span>
+                </div>
+                {% if category_cards %}
+                    <details class="exam-category-picker">
+                        <summary class="exam-filter-reset">
+                            <i class="fa fa-th-large" aria-hidden="true"></i>
+                            <span class="exam-picker-open">{{ _('Change category') }}</span>
+                            <span class="exam-picker-close">{{ _('Collapse categories') }}</span>
+                        </summary>
+                        {% include "exams/category-grid.html" %}
+                    </details>
+                {% endif %}
+                {% include "exams/results.html" %}
+            </section>
+        {% else %}
+            <section aria-labelledby="exam-categories-title">
+                <h3 id="exam-categories-title">
+                    {{ _('Exam categories') }} <span class="exam-categories-count">{{ category_cards|length }}</span>
+                </h3>
+                {% include "exams/category-grid.html" %}
+            </section>
         {% endif %}
     </div>
 {% endblock %}

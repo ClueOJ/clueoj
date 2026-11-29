@@ -1,0 +1,29 @@
+{% if category_cards %}
+    <ul class="exam-category-grid">
+        {% for card in category_cards %}
+            <li>
+                <a class="exam-category-card" href="{{ card.href }}"{% if card.selected %} aria-current="true"{% endif %}>
+                    <strong class="exam-category-name">{{ card.name }}</strong>
+                    <i class="fa fa-folder-o exam-category-icon" aria-hidden="true"></i>
+                    <span class="exam-category-count">
+                        <span aria-hidden="true">{{ card.count }}</span>
+                        <span class="exam-category-count-label">
+                            {% trans trimmed count=card.count %}
+                                {{ count }} exam
+                            {% pluralize %}
+                                {{ count }} exams
+                            {% endtrans %}
+                        </span>
+                    </span>
+                    {% if card.first_year %}
+                        <span class="exam-category-years">
+                            {{ card.first_year }}{% if card.last_year != card.first_year %}–{{ card.last_year }}{% endif %}
+                        </span>
+                    {% endif %}
+                </a>
+            </li>
+        {% endfor %}
+    </ul>
+{% else %}
+    <p>{{ _('No exam categories are available.') }}</p>
+{% endif %}

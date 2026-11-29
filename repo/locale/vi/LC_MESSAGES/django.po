@@ -9894,3 +9894,36 @@ msgstr "số bài chưa chấm xong tối đa mỗi người dùng"
 
 msgid "Maximum number of unfinished submissions per user, including queued and grading submissions. Leave blank to use the site limit. Enter a positive integer, such as 99 or 999, for a higher limit."
 msgstr "Số bài chưa chấm xong tối đa mỗi người dùng, gồm cả bài đang đợi và đang chấm. Để trống để dùng giới hạn chung của hệ thống. Nhập số nguyên dương, chẳng hạn 99 hoặc 999, để tăng giới hạn."
+
+#: templates/exams/list.html judge/views/exams.py
+msgid "Exam library"
+msgstr "Thư viện đề thi"
+
+msgid "Search the exam library"
+msgstr "Tìm đề trong toàn thư viện"
+
+msgid "Find exams"
+msgstr "Tìm đề"
+
+msgid "View all exams"
+msgstr "Xem tất cả đề"
+
+msgid "All exams"
+msgstr "Tất cả đề thi"
+
+msgid "Exam categories"
+msgstr "Danh mục đề thi"
+
+msgid "Change category"
+msgstr "Đổi danh mục"
+
+msgid "Collapse categories"
+msgstr "Thu gọn danh mục"
+
+msgid "No exam categories are available."
+msgstr "Chưa có danh mục đề thi."
+
+#, python-format
+msgid "%(count)s exam"
+msgid_plural "%(count)s exams"
+msgstr[0] "%(count)s đề"

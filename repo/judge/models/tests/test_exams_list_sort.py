@@ -54,7 +54,7 @@ class ExamsListHideCompletedFilterTestCase(SimpleTestCase):
         self.user = SimpleNamespace(is_authenticated=True, profile=SimpleNamespace(id=123))
 
     def _get_context(self, query):
-        request = self.factory.get('/exams-list/', query)
+        request = self.factory.get('/exams-list/', {'view': 'list', **query})
         request.user = self.user
         view = ExamsListView()
         view.request = request
@@ -71,7 +71,7 @@ class ExamsListHideCompletedFilterTestCase(SimpleTestCase):
         }
         with patch('judge.views.exams._normalize_payload', return_value=payload), \
              patch.object(ExamsListView, '_progress_by_exam', return_value=progress_by_exam), \
-             patch.object(ExamsListView, '_category_choices', return_value=[('', 'Tất cả')]), \
+             patch.object(ExamsListView, '_category_cards', return_value=[]), \
              patch.object(ExamsListView, '_province_choices', return_value=[('', 'Tất cả')]), \
              patch.object(ExamsListView, '_host_location_choices', return_value=[('', 'Tất cả')]), \
              patch.object(ExamsListView, '_year_choices', return_value=[('', 'Tất cả')]):
