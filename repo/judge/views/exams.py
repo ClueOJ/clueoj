@@ -1,7 +1,9 @@
+from collections import defaultdict
 from datetime import date
+from urllib.parse import urlencode
 
 from django.core.cache import cache
-from django.http import Http404, JsonResponse
+from django.http import Http404, JsonResponse, QueryDict
 from django.urls import reverse
 from django.utils.translation import gettext_lazy as _
 from django.views import View
@@ -22,6 +24,16 @@ STATUS_LABELS = {
     'updating': _('Đang cập nhật'),
     'missing': _('Không sở hữu'),
 }
+EXAM_LIST_FILTER_PARAMS = frozenset({
+    'keyword', 'exam_category', 'exam_type', 'province', 'host_location', 'year',
+    'hide_completed', 'compare_milestones', 'date_sort', 'year_sort',
+})
+EXAM_LIST_QUERY_PARAMS = EXAM_LIST_FILTER_PARAMS | {'view', 'page'}
+
+
+def _exam_list_url(params=None):
+    path = reverse('exams_list')
+    return f'{path}?{urlencode(params)}' if params else path
 
 
 def _format_points(value):
@@ -71,7 +83,7 @@ def _load_detail_payload(slug):
 
 class ExamsListView(TitleMixin, TemplateView):
     template_name = 'exams/list.html'
-    title = _('Thư viện đề thi')
+    title = _('Exam library')
     paginate_by = 25
 
     def _compare_milestones_selected(self):
@@ -86,16 +98,32 @@ class ExamsListView(TitleMixin, TemplateView):
             self.request.GET.get('exam_type', '').strip()  # Legacy query param compatibility.
         )
 
-    def _category_choices(self, selected_value):
-        categories = list(
+    def _category_cards(self, items, selected_category):
+        items_by_category = defaultdict(list)
+        for item in items:
+            items_by_category[(item.get('category') or '').lower()].append(item)
+
+        categories = (
             ExamCategory.objects
             .filter(is_active=True)
             .order_by('sort_order', 'name')
             .values_list('name', flat=True)
         )
-        if selected_value and selected_value not in categories:
-            categories.append(selected_value)
-        return [('', str(_('Tất cả')))] + [(value, value) for value in categories]
+        cards = []
+        for name in categories:
+            category_items = items_by_category.get(name.lower())
+            if not category_items:
+                continue
+            years = [item['year'] for item in category_items if item.get('year') is not None]
+            cards.append({
+                'name': name,
+                'href': _exam_list_url({'exam_category': name}),
+                'selected': name.lower() == selected_category.lower(),
+                'count': len(category_items),
+                'first_year': min(years) if years else None,
+                'last_year': max(years) if years else None,
+            })
+        return cards
 
     def _province_choices(self, items, selected_value):
         provinces = list(
@@ -159,15 +187,15 @@ class ExamsListView(TitleMixin, TemplateView):
 
         return [item for item in items if matched(item)]
 
-    def _decorate_item(self, item):
+    def _decorate_item(self, item, selected_category):
         exam_kind = item.get('category') or item.get('exam_type') or ''
         meta_parts = []
         if item.get('year'):
             meta_parts.append(str(item['year']))
-        if exam_kind:
+        if exam_kind and not selected_category:
             meta_parts.append(exam_kind)
         if item.get('province'):
-            meta_parts.append('%s: %s' % (_('Scope'), item['province']))
+            meta_parts.append('%s: %s' % (_('Participant scope'), item['province']))
         item['exam_kind'] = exam_kind
         item['meta_line'] = ' · '.join(meta_parts)
         item['exam_date_display'] = _format_exam_date(item.get('exam_date'))
@@ -241,16 +269,31 @@ class ExamsListView(TitleMixin, TemplateView):
         context = super().get_context_data(**kwargs)
         payload = _normalize_payload()
         items = payload.get('items', [])
+        query = self.request.GET
+        selected_category = self._selected_category()
+        has_legacy_filters = bool(EXAM_LIST_FILTER_PARAMS.intersection(query))
+        show_results = query.get('view') == 'list' or has_legacy_filters or 'page' in query
+        all_exams_url = _exam_list_url({'view': 'list'})
+        context.update({
+            'category_cards': self._category_cards(items, selected_category),
+            'show_results': show_results,
+            'all_exams_url': all_exams_url,
+        })
+        if not show_results:
+            return context
+
+        hide_completed = self._hide_completed_selected()
+        compare_milestones = self._compare_milestones_selected()
         filtered_items = [dict(item) for item in self._sort_items(self._filter_items(items))]
         progress_by_exam = self._progress_by_exam(filtered_items)
-        if self._hide_completed_selected():
+        if hide_completed:
             filtered_items = [
                 item for item in filtered_items
                 if not self._is_completed_progress(progress_by_exam.get(item.get('id')))
             ]
 
         paginator = DiggPaginator(filtered_items, self.paginate_by, body=6, padding=2)
-        page_number = self.request.GET.get('page', 1)
+        page_number = query.get('page', 1)
         try:
             page_obj = paginator.page(page_number, softlimit=True)
         except InvalidPage:
@@ -258,12 +301,12 @@ class ExamsListView(TitleMixin, TemplateView):
 
         page_items = list(page_obj.object_list)
         for item in page_items:
-            self._decorate_item(item)
+            self._decorate_item(item, selected_category)
             progress = progress_by_exam.get(item.get('id'))
             item['user_progress'] = self._build_user_progress(item, progress)
             item['score_reference_view'] = evaluate_score_milestones(
                 item.get('score_reference'), progress.earned_points if progress else 0,
-                self.request.user.is_authenticated and self._compare_milestones_selected(),
+                self.request.user.is_authenticated and compare_milestones,
             )
 
         context['summary'] = payload.get('summary', {})
@@ -272,25 +315,31 @@ class ExamsListView(TitleMixin, TemplateView):
         context['paginator'] = paginator
         context['total_pages'] = paginator.num_pages
         context['current_page'] = page_obj.number
-        selected_category = self._selected_category()
-        selected_province = self.request.GET.get('province', '').strip()
-        selected_host_location = self.request.GET.get('host_location', '').strip()
+        context['result_count'] = paginator.count
+        context['reset_filters_url'] = (
+            _exam_list_url({'exam_category': selected_category}) if selected_category else all_exams_url
+        )
+        list_query = {key: value for key, value in query.items() if key in EXAM_LIST_QUERY_PARAMS}
+        context['exam_detail_query'] = '?' + urlencode({'from_list': urlencode(list_query)})
+        selected_province = query.get('province', '').strip()
+        selected_host_location = query.get('host_location', '').strip()
         selected_year = self._selected_year()
-        context['category_choices'] = self._category_choices(selected_category)
         context['province_choices'] = self._province_choices(items, selected_province)
         context['host_location_choices'] = self._host_location_choices(selected_host_location)
         context['year_choices'] = self._year_choices(items, selected_year)
         context['filters'] = {
-            'keyword': self.request.GET.get('keyword', '').strip(),
+            'keyword': query.get('keyword', '').strip(),
             'exam_category': selected_category,
             'province': selected_province,
             'host_location': selected_host_location,
             'year': selected_year,
-            'hide_completed': self._hide_completed_selected(),
-            'compare_milestones': self._compare_milestones_selected(),
+            'hide_completed': hide_completed,
+            'compare_milestones': compare_milestones,
         }
         context['generated_at'] = payload.get('generated_at')
         context.update(paginate_query_context(self.request))
+        if not has_legacy_filters and query.get('view') != 'list':
+            context['first_page_href'] = all_exams_url  # A legacy ?page=2 must return to results.
         return context
 
 
@@ -401,6 +450,11 @@ class ExamDetailView(TitleMixin, TemplateView):
                 problem['day_number'] = day_map.get(problem['code'], 1)
         context['exam'] = data
         context['title'] = data['name']
+        from_list = QueryDict(self.request.GET.get('from_list', ''))
+        list_params = {key: value for key, value in from_list.items() if key in EXAM_LIST_QUERY_PARAMS}
+        if not list_params and data.get('category'):
+            list_params['exam_category'] = data['category']
+        context['exam_list_url'] = _exam_list_url(list_params)
         context['can_manage_exams'] = can_manage_exams
         context['exam_admin_change_url'] = (
             reverse('admin:judge_examtag_change', args=[data['id']])

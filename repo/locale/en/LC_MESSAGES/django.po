@@ -7433,3 +7433,33 @@ msgstr "Choose one action: upload a new statement or remove the current statemen
 
 msgid "Removed the attached statement"
 msgstr "Removed the attached statement"
+
+msgid "Từ khóa"
+msgstr "Keyword"
+
+msgid "Năm"
+msgstr "Year"
+
+msgid "Tất cả"
+msgstr "All"
+
+msgid "Lọc đề"
+msgstr "Filter exams"
+
+msgid "Xóa lọc"
+msgstr "Clear filters"
+
+msgid "Đề thi"
+msgstr "Exam"
+
+msgid "Tiến độ của bạn"
+msgstr "Your progress"
+
+msgid "Ngày thi"
+msgstr "Exam date"
+
+msgid "Không có đề phù hợp bộ lọc."
+msgstr "No exams match these filters."
+
+msgid "← Quay lại danh sách đề thi"
+msgstr "← Back to exam results"
