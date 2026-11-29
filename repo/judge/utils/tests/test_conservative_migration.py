@@ -9,6 +9,34 @@ from judge.utils.tests.test_batch_scoring_migration import restore_latest_schema
 class ConservativeMigrationTests(TransactionTestCase):
     fixtures = ['language_all.json']
 
+    def test_visibility_upgrade_preserves_existing_choices_and_rollback_hides_own_only(self):
+        previous = [('judge', '0262_merge_empty_tests_contest_pending')]
+        current = [('judge', '0263_conservative_visibility')]
+        try:
+            executor = MigrationExecutor(connection)
+            executor.migrate(previous)
+            Contest = executor.loader.project_state(previous).apps.get_model('judge', 'Contest')
+            values = dict(name='Visibility', start_time=timezone.now(), end_time=timezone.now())
+            hidden = Contest.objects.create(key='visibility_hidden', show_conservative_ranking=False, **values)
+            visible = Contest.objects.create(key='visibility_visible', show_conservative_ranking=True, **values)
+            own = Contest.objects.create(key='visibility_own', **values)
+
+            executor = MigrationExecutor(connection)
+            executor.migrate(current)
+            Contest = executor.loader.project_state(current).apps.get_model('judge', 'Contest')
+            self.assertEqual(Contest.objects.get(pk=hidden.pk).conservative_visibility, 0)
+            self.assertEqual(Contest.objects.get(pk=visible.pk).conservative_visibility, 1)
+            Contest.objects.filter(pk=own.pk).update(conservative_visibility=2)
+
+            executor = MigrationExecutor(connection)
+            executor.migrate(previous)
+            Contest = executor.loader.project_state(previous).apps.get_model('judge', 'Contest')
+            self.assertFalse(Contest.objects.get(pk=own.pk).show_conservative_ranking)
+            self.assertFalse(Contest.objects.get(pk=hidden.pk).show_conservative_ranking)
+            self.assertTrue(Contest.objects.get(pk=visible.pk).show_conservative_ranking)
+        finally:
+            restore_latest_schema()
+
     def test_upgrade_from_production_main_preserves_legacy_and_streak_history(self):
         main = [('judge', '0252_streak_offline_reveal_index')]
         latest = [('judge', '0256_conservative_ranking')]

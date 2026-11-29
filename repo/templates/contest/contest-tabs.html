@@ -5,7 +5,7 @@
 {% set is_silent = in_contest and contest.offline_mode and not can_edit %}
 {% set is_restricted = is_silent or (contest.has_hidden_subtasks and not can_edit) %}
 {% set show_rankings = not is_silent and contest.can_see_own_scoreboard(request.user) %}
-{% set show_conservative = contest.can_see_conservative_ranking(request.user) %}
+{% set show_conservative = contest.can_see_conservative_ranking(request.user, public_link=is_public_ranking_link|default(false)) %}
 {% set contest_tabs_available = contest.start_time <= now or perms.judge.see_private_contest %}
 
 {% block tabs %}
