@@ -336,6 +336,12 @@
     p { margin: 0 0 0.5em; }
 }
 
+@media (min-width: 1100px) {
+    .exam-category-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+}
+
 @media (max-width: 900px) {
     .exam-filters-grid {
         grid-template-columns: repeat(2, minmax(0, 1fr));
