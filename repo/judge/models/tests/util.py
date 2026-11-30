@@ -152,6 +152,7 @@ class CreateProblem(CreateModel):
             'memory_limit': 65536,
             'points': 1,
             'group': 'group',
+            'is_locked': True,  # Fixtures represent problems already configured for judging.
         }
 
     def process_related_objects(self, required_kwargs, defaults):

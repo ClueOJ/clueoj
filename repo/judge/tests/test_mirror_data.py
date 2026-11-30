@@ -365,6 +365,7 @@ class MirrorDataTests(TestCase):
         with problem_data_lock('problem:%s' % self.root.pk):
             imported = import_polygon_package(self.polygon_package(), problem_code=self.mirror.code,
                                               do_update=True, override_statements=False, interactive=False)
+        self.assertTrue(imported.is_locked)
         imported.refresh_from_db()
         child.refresh_from_db()
         self.assertIsNone(imported.mirror_of_id)

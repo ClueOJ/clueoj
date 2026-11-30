@@ -1,7 +1,9 @@
 # Khóa chỉnh sửa test
 
-`Problem.is_locked` mặc định `True`: xem cấu hình/test được, sửa test phải bấm
-**Mở khóa test và hủy các lượt chấm**. Khi mở khóa, ClueOJ chặn lượt mới và AB
+Khi tạo bài mới, test mặc định mở khóa để tác giả thêm test và Apply. Khi chọn
+quản lý test thủ công trong Django admin, bài được tạo ở trạng thái khóa.
+Để sửa test của bài đã khóa, bấm **Mở khóa test và hủy các lượt chấm**.
+Khi mở khóa, ClueOJ chặn lượt mới và AB
 các submission QU/P/G của bài cùng mirror dùng chung bộ test. Submission đã
 hoàn tất giữ nguyên kết quả; submission AB không tự được chấm lại.
 

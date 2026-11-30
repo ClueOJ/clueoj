@@ -981,6 +981,7 @@ def import_polygon_package(package, *, problem_code, **kwargs):
                 with problem_data_lock('problem:%s' % problem.pk, timeout=0):
                     publish_manifest(problem)
                 Problem.objects.filter(pk=problem.pk).update(is_locked=True)
+                problem.is_locked = True
                 return problem
     except (ValidationError, OSError) as exc:
         raise CommandError(' '.join(exc.messages) if isinstance(exc, ValidationError) else str(exc)) from exc
