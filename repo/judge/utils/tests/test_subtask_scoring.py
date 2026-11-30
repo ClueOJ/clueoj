@@ -484,7 +484,7 @@ class CumulativeScoringTests(CumulativeFixtureMixin, TestCase):
         stale.save()
         self.assertEqual(Problem.objects.get(pk=self.problem.pk).subtask_score_state, 'ON')
 
-    def test_clone_starts_off_and_does_not_move_locked_source_language_limits(self):
+    def test_clone_starts_off_and_unlocked_and_keeps_source_language_limits(self):
         limit = LanguageLimit.objects.create(problem=self.problem, language=self.language,
                                              time_limit=2, memory_limit=1024)
         self.activate()
@@ -494,6 +494,9 @@ class CumulativeScoringTests(CumulativeFixtureMixin, TestCase):
         clone = Problem.objects.get(code='cumulative_clone')
         self.assertEqual(clone.subtask_score_state, 'OFF')
         self.assertEqual(clone.subtask_score_revision, 0)
+        self.assertFalse(clone.is_locked)
+        self.problem.refresh_from_db()
+        self.assertTrue(self.problem.is_locked)
         limit.refresh_from_db()
         self.assertEqual(limit.problem_id, self.problem.pk)
         self.assertEqual(clone.language_limits.get().time_limit, 2)

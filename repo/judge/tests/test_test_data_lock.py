@@ -18,7 +18,8 @@ from judge.bridge.judge_handler import JudgeHandler
 from judge.bridge.judge_list import InvalidSubmission, JudgeList
 from judge.models import (Language, Problem, ProblemData, ProblemDataManifest, ProblemTestCase, StorageProblemUsage,
                           Submission, SubmissionSource, problem_data_storage)
-from judge.models.tests.util import create_problem, create_user
+from judge.models.problem import ProblemTestcaseAccess
+from judge.models.tests.util import create_problem, create_problem_type, create_user
 from judge.utils.problem_data import problem_data_lock, problem_data_lock_path
 from judge.utils.test_data_lock import locked_problem, require_judging_allowed, unlock_tests
 
@@ -89,6 +90,39 @@ class TestDataLockTests(TestCase):
         handler.load = 0
         handler.send = Mock()
         return handler
+
+    @patch('judge.utils.test_data_lock.abort_test_submissions')
+    def test_new_problem_can_apply_tests_without_unlocking(self, abort):
+        code = 'newlocktest'
+        self.addCleanup(shutil.rmtree, problem_data_storage.path(code), ignore_errors=True)
+        response = self.client.post(reverse('problem_create'), {
+            'code': code, 'name': 'New problem', 'time_limit': 1, 'memory_limit': 65536,
+            'points': 10, 'group': self.problem.group_id, 'types': [create_problem_type('uncategorized').pk],
+            'testcase_visibility_mode': ProblemTestcaseAccess.AUTHOR_ONLY,
+        })
+        self.assertEqual(response.status_code, 302)
+
+        problem = Problem.objects.get(code=code)
+        self.assertFalse(problem.is_locked)
+        with self.assertRaises(ValidationError):
+            require_judging_allowed(problem.pk)
+        self.problem.refresh_from_db()
+        self.assertTrue(self.problem.is_locked)
+
+        url = reverse('problem_data', args=[code])
+        self.assertNotContains(self.client.get(url), 'id="unlock-tests-form"')
+        invalid = self.payload()
+        invalid['cases-0-input_file'] = 'missing.in'
+        self.assertIn(self.client.post(url, invalid).status_code, (200, 409))
+        problem.refresh_from_db()
+        self.assertFalse(problem.is_locked)
+
+        self.assertEqual(self.client.post(url, self.payload()).status_code, 302)
+        problem.refresh_from_db()
+        self.assertTrue(problem.is_locked)
+        self.assertTrue(problem.data_files.has_yml())
+        self.assertContains(self.client.get(url), 'id="unlock-tests-form"')
+        require_judging_allowed(problem.pk)
 
     def test_get_is_readonly_and_does_not_create_problem_data(self):
         sub = self.submission()

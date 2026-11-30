@@ -198,7 +198,7 @@ class Problem(models.Model):
                                validators=[MinValueValidator(settings.DMOJ_PROBLEM_MIN_PROBLEM_POINTS),
                                            MaxValueValidator(200)])
     partial = models.BooleanField(verbose_name=_('allows partial points'), default=False)
-    is_locked = models.BooleanField(default=True, editable=False, verbose_name=_('test data locked'))
+    is_locked = models.BooleanField(default=False, editable=False, verbose_name=_('test data locked'))
     subtask_score_state = models.CharField(
         max_length=12, default='OFF', editable=False,
         choices=(('OFF', _('Off')), ('REBUILDING', _('Rebuilding')), ('ON', _('On')),
@@ -763,6 +763,8 @@ class Problem(models.Model):
         validate_problem_edit(self)
         is_clone = kwargs.pop('is_clone', False)
         if is_clone:
+            if not self.is_manually_managed:
+                self.is_locked = False
             self.subtask_score_state = 'OFF'
             self.subtask_score_revision = 0
             self.subtask_score_config = {}

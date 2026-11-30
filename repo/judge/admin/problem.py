@@ -307,6 +307,9 @@ class ProblemAdmin(NoBatchDeleteMixin, VersionAdmin):
         return super(ProblemAdmin, self).formfield_for_manytomany(db_field, request, **kwargs)
 
     def save_model(self, request, obj, form, change):
+        # Manually managed datasets have no test upload and Apply form.
+        if not change and obj.is_manually_managed:
+            obj.is_locked = True
         super(ProblemAdmin, self).save_model(request, obj, form, change)
         if (
             form.changed_data and
