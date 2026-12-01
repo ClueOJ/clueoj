@@ -17,7 +17,7 @@ from judge.feed import AtomBlogFeed, AtomCommentFeed, AtomProblemFeed, BlogFeed,
 from judge.sitemap import sitemaps
 from judge.views import TitledTemplateView, api, blog, comment, contests, exams, judging_usage, language, license, \
     mailgun, organization, preview, problem, problem_manage, ranked_submission, register, resolver, stats, status, \
-    storage_admin, submission, tag, tasks, ticket, two_factor, user, widgets
+    storage_admin, submission, tasks, ticket, two_factor, user, widgets
 from judge.views import batch_submit, conservative, exam_offline, import_users, invocations, notification, \
     organization_notifications
 from judge.views.problem_data import ProblemDataView, ProblemSubmissionDiff, \
@@ -26,7 +26,7 @@ from judge.views.register import ActivationView, RegistrationView
 from judge.views.remote_data import remote_data
 from judge.views.select2 import AssigneeSelect2View, CommentSelect2View, ContestSelect2View, \
     ContestUserSearchSelect2View, ExamTagSelect2View, MirrorProblemSelect2View, OrganizationSelect2View, \
-    OrganizationUserSelect2View, ProblemSelect2View, TagGroupSelect2View, TagSelect2View, TicketUserSelect2View, \
+    OrganizationUserSelect2View, ProblemSelect2View, TicketUserSelect2View, \
     UserSearchSelect2View, UserSelect2View
 from judge.views.streaks import UserStreakPage
 from judge.views.subtask_scoring import configure_subtask_scoring
@@ -180,19 +180,6 @@ urlpatterns = [
             path('/rescore/success/<slug:task_id>', problem_manage.rescore_success,
                  name='problem_submissions_rescore_success'),
         ])),
-    ])),
-
-    path('tags', include([
-        path('/', tag.TagProblemList.as_view(), name='tagproblem_list'),
-        path('/create', tag.TagProblemCreate.as_view(), name='tagproblem_create'),
-        path('/random/', tag.TagRandomProblem.as_view(), name='tagproblem_random'),
-        path('/find', tag.TagFindProblem.as_view(), name='tagproblem_find'),
-    ])),
-
-    path('tag/<str:tagproblem>', include([
-        path('', tag.TagProblemDetail.as_view(), name='tagproblem_detail'),
-        path('/assign', tag.TagProblemAssign.as_view(), name='tagproblem_assign'),
-        path('/', lambda _, problem: HttpResponsePermanentRedirect(reverse('tagproblem_detail', args=[tag]))),
     ])),
 
     path('submissions/', paged_list_view(submission.AllSubmissions, 'all_submissions')),
@@ -496,8 +483,6 @@ urlpatterns = [
         path('mirror-problem/', MirrorProblemSelect2View.as_view(), name='mirror_problem_select2'),
         path('contest/', ContestSelect2View.as_view(), name='contest_select2'),
         path('comment/', CommentSelect2View.as_view(), name='comment_select2'),
-        path('tag/', TagSelect2View.as_view(), name='tag_select2'),
-        path('taggroup/', TagGroupSelect2View.as_view(), name='taggroup_select2'),
         path('exams/', ExamTagSelect2View.as_view(), name='examtag_select2'),
     ])),
 
