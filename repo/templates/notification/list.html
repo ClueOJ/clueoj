@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+
+{% block body %}
+    <div class="notification-inbox">
+        <div class="notification-toolbar">
+            <div class="notification-filters">
+                {% for key, label in [('all', _('All')), ('unread', _('Unread')), ('read', _('Read'))] %}
+                    <a href="?status={{ key }}"{% if status == key %} aria-current="page"{% endif %}>{{ label }}</a>
+                {% endfor %}
+            </div>
+            {% if request.profile.unread_notification_count %}
+                <form action="{{ url('notification_mark_read') }}" method="post">
+                    {% csrf_token %}
+                    <input type="hidden" name="all" value="1">
+                    <input type="hidden" name="status" value="{{ status }}">
+                    <button type="submit">{{ _('Mark all as read') }}</button>
+                </form>
+            {% endif %}
+        </div>
+        {% include "notification/items.html" %}
+        {% if page_obj.has_other_pages() %}
+            {% include "list-pages.html" %}
+        {% endif %}
+    </div>
+{% endblock %}

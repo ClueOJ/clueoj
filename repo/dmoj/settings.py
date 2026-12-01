@@ -355,6 +355,7 @@ else:
                     ],
                 },
                 ('judge.Ticket', 'fa-bell'),
+                ('judge.Notification', 'fa-envelope-o'),
                 {
                     'model': 'auth.User',
                     'icon': 'fa-user',
@@ -833,6 +834,9 @@ ACE_DEFAULT_DARK_THEME = DMOJ_THEME_DEFAULT_ACE_THEME['dark']
 
 CELERY_BEAT_SCHEDULE.setdefault('expire-offline-exams', {
     'task': 'judge.tasks.exam_offline.expire_offline_attempts', 'schedule': 30.0,
+})
+CELERY_BEAT_SCHEDULE.setdefault('expire-notifications', {
+    'task': 'judge.tasks.notifications.expire_notifications', 'schedule': 900.0,
 })
 
 # Enable after migration 0251 and the explicit initialize_streaks cutover.

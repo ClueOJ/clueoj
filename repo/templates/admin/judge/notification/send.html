@@ -1,0 +1,49 @@
+{% extends "admin/base_site.html" %}
+{% load i18n %}
+
+{% block content %}
+    {% if dispatch %}
+        <ul class="messagelist" role="status">
+            {% if dispatch.sent_count %}
+                <li class="success">
+                    {% blocktrans count count=dispatch.sent_count %}Sent to {{ count }} user.{% plural %}Sent to {{ count }} users.{% endblocktrans %}
+                </li>
+            {% else %}
+                <li class="warning">{% trans "No notifications were sent." %}</li>
+            {% endif %}
+        </ul>
+    {% elif recipient_count is not None %}
+        <ul class="messagelist" role="status">
+            <li class="info">
+                {% blocktrans count count=recipient_count %}Found {{ count }} recipient.{% plural %}Found {{ count }} recipients.{% endblocktrans %}
+            </li>
+        </ul>
+    {% endif %}
+    {% if skipped_usernames %}
+        <div class="module">
+            <h2>{% trans "Unknown usernames skipped" %}</h2>
+            <ul>
+                {% for username in skipped_usernames %}<li>{{ username }}</li>{% endfor %}
+            </ul>
+        </div>
+    {% endif %}
+
+    <form action="{% url 'admin:judge_notification_changelist' %}" method="post">
+        {% csrf_token %}
+        {{ form.non_field_errors }}
+        {% for field in form.hidden_fields %}{{ field.errors }}{{ field }}{% endfor %}
+        <fieldset class="module aligned">
+            {% for field in form.visible_fields %}
+                <div class="form-row{% if field.errors %} errors{% endif %}">
+                    {{ field.errors }}
+                    <div>{{ field.label_tag }} {{ field }}</div>
+                    {% if field.help_text %}<div class="help" id="{{ field.auto_id }}_help">{{ field.help_text }}</div>{% endif %}
+                </div>
+            {% endfor %}
+        </fieldset>
+        <div class="submit-row">
+            <input type="submit" class="default" value="{% trans 'Send notification' %}">
+            <input type="submit" name="preview" value="{% trans 'Check recipients' %}">
+        </div>
+    </form>
+{% endblock %}

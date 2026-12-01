@@ -13,6 +13,7 @@ from django.db import models
 from django.db.models import F, Max, Q, Sum
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.crypto import salted_hmac
 from django.utils.encoding import force_bytes
 from django.utils.functional import cached_property
 from django.utils.timezone import now
@@ -315,6 +316,20 @@ class Profile(models.Model):
     @cached_property
     def display_name(self):
         return self.username_display_override or self.username
+
+    @staticmethod
+    def get_notification_channel(profile_id=None):
+        audience = 'broadcast' if profile_id is None else str(profile_id)
+        digest = salted_hmac('judge.notification.channel', audience, algorithm='sha256').hexdigest()
+        return 'notification_' + digest
+
+    @cached_property
+    def notification_channel(self):
+        return self.get_notification_channel(self.pk)
+
+    @cached_property
+    def unread_notification_count(self):
+        return self.notifications.unexpired().filter(read=False).count()
 
     @cached_property
     def has_enough_solves(self):

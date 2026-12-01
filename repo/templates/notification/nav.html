@@ -1,0 +1,29 @@
+{% set unread_count = request.profile.unread_notification_count %}
+<details id="notification-menu" data-dropdown-url="{{ url('notification_dropdown') }}"
+         {% if EVENT_LAST_MSG %}
+             data-channel="{{ request.profile.notification_channel }}"
+             data-broadcast-channel="{{ request.profile.get_notification_channel() }}"
+         {% endif %}
+         data-loading="{{ _('Loading notifications…') }}"
+         data-load-error="{{ _('Could not load notifications.') }}"
+         data-update-error="{{ _('Could not update notifications.') }}">
+    <summary class="notification-bell" title="{{ _('Notifications') }}">
+        <i class="fa fa-bell" aria-hidden="true"></i>
+        <span class="notification-label">{{ _('Notifications') }}</span>
+        <span class="notification-count"{% if not unread_count %} hidden{% endif %}>{{ unread_count }}</span>
+    </summary>
+    <div class="notification-panel">
+        <div class="notification-toolbar">
+            <strong>{{ _('Unread') }}</strong>
+            <form action="{{ url('notification_mark_read') }}" method="post"
+                  class="notification-mark-all"{% if not unread_count %} hidden{% endif %}>
+                {% csrf_token %}
+                <input type="hidden" name="all" value="1">
+                <button type="submit">{{ _('Mark all as read') }}</button>
+            </form>
+        </div>
+        <div class="notification-status" role="status" hidden></div>
+        <div class="notification-items"></div>
+        <a class="notification-see-all" href="{{ url('notification_list') }}">{{ _('See all notifications') }}</a>
+    </div>
+</details>

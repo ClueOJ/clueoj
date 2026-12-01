@@ -13,4 +13,5 @@ from judge.tasks.subtask_scoring import *
 from judge.tasks.streaks import *
 from judge.tasks.conservative import *
 from judge.tasks.invocations import *
+from judge.tasks.notifications import *
 from judge.tasks.remote_data import *
