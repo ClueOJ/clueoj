@@ -29,7 +29,9 @@
                 window.show_problem = 0;
             {% endif %}
         {% endif %}
-        window.results_json = {{ results_json }};
+        {% if show_submission_stats %}
+            window.results_json = {{ results_json }};
+        {% endif %}
     </script>
 
     {% compress js %}
@@ -50,7 +52,9 @@
             </script>
         {% endif %}
         {% if not is_silent_view %}
-            <script src="{{ static('libs/chart.js/Chart.js') }}"></script>
+            {% if show_submission_stats %}
+                <script src="{{ static('libs/chart.js/Chart.js') }}"></script>
+            {% endif %}
             <script type="text/javascript">
                 $(function () {
                     var info_float = $('.info-float');
@@ -98,6 +102,7 @@
                     }).css({'visibility': 'visible'});
                 });
 
+                {% if show_submission_stats %}
                 // Draw the statistics graph.
                 var chart = null;
                 function stats_graph(raw_data) {
@@ -142,6 +147,7 @@
                 $(function () {
                     stats_graph(window.results_json);
                 });
+                {% endif %}
 
                 function load_dynamic_update() {
                     var _collect = function (e) {
@@ -152,7 +158,6 @@
                     var organization_filter = $.map($('select#organization option[selected]'), _collect);
 
                     var table = $('#submissions-table');
-                    var statistics = $("#statistics-table");
                     var doing_ajax = false;
                     var first = parseInt(table.find('>div:first-child').attr('id'));
 
@@ -201,6 +206,8 @@
                         }
                     };
 
+                    {% if show_submission_stats %}
+                    var statistics = $("#statistics-table");
                     var stats_outdated = false;
                     var last_stat_update = Date.now();
                     var stats_update_interval = {{ stats_update_interval|default(0) * 1000 }};
@@ -224,6 +231,7 @@
                         if (stats_outdated)
                             update_stats();
                     });
+                    {% endif %}
 
                     var $body = $(document.body);
                     event_dispatcher.on('submissions', function (message) {
@@ -238,10 +246,12 @@
                             } else if (message.type == 'done-submission') {
                                 update_submission(message, true);
 
+                                {% if show_submission_stats %}
                                 if (!statistics.length) return;
                                 if ($('body').hasClass('window-hidden'))
                                     return stats_outdated = true;
                                 update_stats();
+                                {% endif %}
                             }
                         }
                     );
@@ -358,17 +368,19 @@
                             </div>
                         </form>
                     </div>
-                    <div id="statistics-table">
-                        <h3>{{ _('Statistics') }} <i class="fa fa-pie-chart"></i></h3>
-                        <div class="sidebox-content">
-                            <div id="status-graph">
-                                <canvas width="230" height="170"></canvas>
-                            </div>
-                            <div class="total">
-                                {{ _('Total:') }} <span id="total-submission-count"></span>
+                    {% if show_submission_stats %}
+                        <div id="statistics-table">
+                            <h3>{{ _('Statistics') }} <i class="fa fa-pie-chart"></i></h3>
+                            <div class="sidebox-content">
+                                <div id="status-graph">
+                                    <canvas width="230" height="170"></canvas>
+                                </div>
+                                <div class="total">
+                                    {{ _('Total:') }} <span id="total-submission-count"></span>
+                                </div>
                             </div>
                         </div>
-                    </div>
+                    {% endif %}
                 </div>
                 {% else %}
                 <div class="sidebox">
