@@ -11,6 +11,7 @@ from judge.models.external_judge import ExternalJudgeConfig, ExternalProblem, Ex
 from judge.models.judging_usage import JudgingUsageDaily
 from judge.models.interface import BlogPost, BlogVote, MiscConfig, NavigationBar, validate_regex
 from judge.models.invocation import ProblemInvocation, ProblemInvocationItem, ProblemInvocationSource
+from judge.models.notification import Notification, NotificationDispatch
 from judge.models.problem import LanguageLimit, License, Problem, ProblemClarification, ProblemGroup, \
     ProblemTranslation, ProblemType, Solution, SubmissionSourceAccess, TranslatedProblemQuerySet
 from judge.models.problem_data import CHECKERS, ProblemData, ProblemDataManifest, ProblemTestCase, \

@@ -107,6 +107,9 @@
             );
         </script>
     {% endif %}
+    {% if request.profile %}
+        <script defer src="{{ static('notification.js') }}"></script>
+    {% endif %}
     {% if request.in_contest %}
         <script>$(function () {
             count_down($("#contest-time-remaining"));
@@ -297,6 +300,7 @@
                 <img src="{{ static('icons/gb_flag.svg') }}" alt="EN" height="24">
             </a>
             {% if request.user.is_authenticated %}
+                {% if request.profile %}{% include "notification/nav.html" %}{% endif %}
                 <ul>
                     <li>
                         <a href="{{ url('user_page') }}">

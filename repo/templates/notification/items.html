@@ -1,0 +1,27 @@
+{% for notification in notifications %}
+    <article class="notification-item{% if not notification.read %} notification-unread{% endif %}">
+        <div>
+            {% if notification.url %}
+                <a class="notification-title" href="{{ notification.url }}">{{ notification.title }}</a>
+            {% else %}
+                <strong class="notification-title">{{ notification.title }}</strong>
+            {% endif %}
+            {% if notification.body %}
+                <div class="notification-body">{{ notification.body }}</div>
+            {% endif %}
+            <time class="notification-time" datetime="{{ notification.created_at.isoformat() }}">
+                {{ relative_time(notification.created_at) }}
+            </time>
+        </div>
+        {% if not notification.read %}
+            <form action="{{ url('notification_mark_read') }}" method="post">
+                {% csrf_token %}
+                <input type="hidden" name="id" value="{{ notification.pk }}">
+                {% if status is defined %}<input type="hidden" name="status" value="{{ status }}">{% endif %}
+                <button type="submit">{{ _('Mark as read') }}</button>
+            </form>
+        {% endif %}
+    </article>
+{% else %}
+    <p class="notification-empty">{{ _('No notifications.') }}</p>
+{% endfor %}

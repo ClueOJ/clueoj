@@ -9931,3 +9931,76 @@ msgstr "Chưa có danh mục đề thi."
 msgid "%(count)s exam"
 msgid_plural "%(count)s exams"
 msgstr[0] "%(count)s đề"
+
+msgid "Notifications"
+msgstr "Thông báo"
+
+msgid "Unread"
+msgstr "Chưa đọc"
+
+msgid "Read"
+msgstr "Đã đọc"
+
+msgid "Mark as read"
+msgstr "Đánh dấu đã đọc"
+
+msgid "Mark all as read"
+msgstr "Đánh dấu tất cả đã đọc"
+
+msgid "See all notifications"
+msgstr "Xem tất cả thông báo"
+
+msgid "No notifications."
+msgstr "Không có thông báo."
+
+msgid "Loading notifications…"
+msgstr "Đang tải thông báo…"
+
+msgid "Could not load notifications."
+msgstr "Không tải được thông báo."
+
+msgid "Could not update notifications."
+msgstr "Không cập nhật được thông báo."
+
+msgid "The notification link must be a path on this site."
+msgstr "Liên kết thông báo phải là đường dẫn trên trang này."
+
+msgid "Send notifications"
+msgstr "Gửi thông báo"
+
+msgid "Send notification"
+msgstr "Gửi thông báo"
+
+msgid "Enter one username per line. Unknown usernames will be skipped."
+msgstr "Nhập mỗi username một dòng. Username không tồn tại sẽ được bỏ qua."
+
+msgid "Internal link"
+msgstr "Đường dẫn nội bộ"
+
+#, python-format
+msgid "Sent to %(count)s user."
+msgid_plural "Sent to %(count)s users."
+msgstr[0] "Đã gửi cho %(count)s tài khoản."
+
+msgid "No notifications were sent."
+msgstr "Không có thông báo nào được gửi."
+
+msgid "Unknown usernames skipped"
+msgstr "Username không tồn tại đã bỏ qua"
+
+msgid "Check recipients"
+msgstr "Kiểm tra người nhận"
+
+#, python-format
+msgid "Found %(count)s recipient."
+msgid_plural "Found %(count)s recipients."
+msgstr[0] "Tìm thấy %(count)s người nhận."
+
+msgid "Send to all accounts except yourself"
+msgstr "Gửi cho tất cả tài khoản, trừ bạn"
+
+msgid "This option ignores the username list."
+msgstr "Khi chọn mục này, danh sách username sẽ được bỏ qua."
+
+msgid "Enter at least one username."
+msgstr "Nhập ít nhất một username."
