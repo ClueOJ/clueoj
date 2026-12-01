@@ -390,6 +390,7 @@ else:
                     ],
                 },
                 ('flatpages.FlatPage', 'fa-file-text-o'),
+                ('judge.SiteContentSettings', 'fa-pencil-square-o'),
                 ('judge.MiscConfig', 'fa-question-circle'),
             ],
             'dashboard': {

@@ -4,9 +4,12 @@ from urllib.parse import urlencode
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
+from django.urls import reverse
 from django.utils.html import escape
+from lxml import html
 
-from judge.models import ExamCategory, ExamTag, ExamUserProgress, Profile
+from judge.models import ExamCategory, ExamTag, ExamUserProgress, Profile, SiteContentSettings
+from judge.models.tests.util import create_user
 from judge.utils.exams import build_exam_snapshots
 from judge.views.exams import ExamsListView
 
@@ -43,6 +46,92 @@ class ExamLibraryTests(TestCase):
             'name': 'HSG THCS', 'href': '/exams-list/?exam_category=HSG+THCS', 'selected': False,
             'count': 3, 'first_year': 2025, 'last_year': 2026,
         }])
+
+    def test_site_content_changes_are_visible_on_the_homepage_and_both_exam_library_views(self):
+        original_url = SiteContentSettings.objects.get().exam_contribution_url
+        self.assertContains(self.client.get(self.list_path), f'href="{original_url}"')
+        homepage = self.client.get(reverse('home'))
+        self.assertContains(homepage, 'Chào mừng các bạn đến với ClueOJ!')
+        welcome_links = html.fromstring(homepage.content).xpath(
+            '//section[@aria-labelledby="home-welcome-title"]//a/@href',
+        )
+        self.assertEqual(welcome_links, ['/problem/contest06_aa', '/shop/', '/exams-list/'])
+
+        superuser = create_user('exam-contribution-admin', is_staff=True, is_superuser=True)
+        self.client.force_login(superuser)
+        changelist = reverse('admin:judge_sitecontentsettings_changelist')
+        change_page = reverse('admin:judge_sitecontentsettings_change', args=[1])
+        self.assertContains(self.client.get(reverse('admin:index')), changelist)
+        self.assertRedirects(self.client.get(changelist), change_page)
+        self.assertContains(self.client.get(change_page), 'data-markdownfy-url="/widgets/preview/default"')
+
+        form_data = {
+            'welcome_enabled': 'on',
+            'welcome_title': '👋 Chào mừng <ClueOJ>',
+            'welcome_body': '**Welcome!** [Exam library](/exams-list/)\n\n<em>Raw HTML</em>',
+            'exam_contribution_url': 'https://forms.gle/updated-form',
+        }
+        preview = self.client.post(reverse('default_preview'), {'content': form_data['welcome_body']})
+        self.assertContains(preview, '<strong>Welcome!</strong>')
+        self.assertContains(preview, '&lt;em&gt;Raw HTML&lt;/em&gt;')
+
+        for invalid_url in ('javascript:alert(1)', 'http://example.org/contribute'):
+            with self.subTest(url=invalid_url):
+                response = self.client.post(change_page, {**form_data, 'exam_contribution_url': invalid_url})
+                self.assertTrue(response.context['adminform'].form.errors['exam_contribution_url'])
+                self.assertEqual(SiteContentSettings.objects.get().exam_contribution_url, original_url)
+
+        self.assertRedirects(self.client.post(change_page, {**form_data, '_save': 'Save'}), changelist,
+                             target_status_code=302)
+        self.client.logout()
+        homepage = self.client.get(reverse('home'))
+        self.assertContains(homepage, '👋 Chào mừng &lt;ClueOJ&gt;')
+        self.assertContains(homepage, preview.content.decode().strip())
+        for path in (self.list_path, self.list_path + '?view=list'):
+            with self.subTest(path=path):
+                self.assertContains(self.client.get(path), 'href="https://forms.gle/updated-form" '
+                                    'class="button exam-contribution-link"')
+
+    def test_superuser_can_hide_and_restore_the_welcome_box(self):
+        settings = SiteContentSettings.objects.get()
+        home = reverse('home')
+        change_page = reverse('admin:judge_sitecontentsettings_change', args=[settings.pk])
+        self.client.force_login(create_user('welcome-box-admin', is_staff=True, is_superuser=True))
+        self.assertContains(self.client.get(change_page), 'name="welcome_enabled"')
+        self.assertContains(self.client.get(home), 'id="home-welcome-title"')
+
+        form_data = {
+            'welcome_title': settings.welcome_title,
+            'welcome_body': settings.welcome_body,
+            'exam_contribution_url': settings.exam_contribution_url,
+            '_save': 'Save',
+        }
+        self.assertEqual(self.client.post(change_page, form_data).status_code, 302)
+        self.assertNotContains(self.client.get(home), 'class="home-welcome"')
+        self.assertContains(self.client.get(self.list_path), f'href="{settings.exam_contribution_url}"')
+        settings.refresh_from_db()
+        self.assertFalse(settings.welcome_enabled)
+        self.assertEqual(settings.welcome_title, form_data['welcome_title'])
+        self.assertEqual(settings.welcome_body, form_data['welcome_body'])
+
+        self.assertEqual(self.client.post(change_page, {**form_data, 'welcome_enabled': 'on'}).status_code, 302)
+        self.assertContains(self.client.get(home), settings.welcome_title)
+
+    def test_staff_cannot_edit_site_content_even_with_model_permissions(self):
+        staff = create_user('exam-contribution-staff', is_staff=True, user_permissions=(
+            'view_sitecontentsettings', 'change_sitecontentsettings',
+        ))
+        self.client.force_login(staff)
+        changelist = reverse('admin:judge_sitecontentsettings_changelist')
+        change_page = reverse('admin:judge_sitecontentsettings_change', args=[1])
+        self.assertNotContains(self.client.get(reverse('admin:index')), changelist)
+        self.assertEqual(self.client.get(changelist).status_code, 403)
+        self.assertEqual(self.client.get(change_page).status_code, 403)
+        self.assertEqual(self.client.post(change_page, {
+            'welcome_title': 'Unauthorized change',
+            'welcome_body': 'Unauthorized change',
+            'exam_contribution_url': 'https://forms.gle/unauthorized',
+        }).status_code, 403)
 
     def test_long_query_and_legacy_category_alias_open_collapsed_results(self):
         for query in (self.legacy_query, 'exam_category=&exam_type=HSG+THCS'):

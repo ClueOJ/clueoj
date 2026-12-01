@@ -18,7 +18,7 @@ from judge.comments import CommentedDetailView
 from judge.dblock import LockModel
 from judge.forms import BlogPostForm
 from judge.models import (BlogPost, BlogVote, Comment, Contest, Language,
-                          Problem, Profile, Submission, Ticket)
+                          Problem, Profile, SiteContentSettings, Submission, Ticket)
 from judge.tasks import on_new_blogpost
 from judge.utils.cachedict import CacheDict
 from judge.utils.diggpaginator import DiggPaginator
@@ -226,6 +226,15 @@ class PostList(PostListBase):
                       'username_display_override')
                 .select_related('user', 'display_badge')
                 [:settings.VNOJ_HOMEPAGE_TOP_USERS_COUNT])
+
+
+class HomePage(PostList):
+    template_name = 'home.html'
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context['site_content'] = SiteContentSettings.objects.first()
+        return context
 
 
 class PostView(TitleMixin, CommentedDetailView):

@@ -65,6 +65,27 @@
     flex: 26.5%;
 }
 
+.home-welcome {
+    margin-bottom: 1.35em;
+
+    .home-welcome-body {
+        margin: -1.5em 0 0;
+        padding: 1em;
+        background: $color_primary0;
+        color: $color_primary100;
+        border-radius: 0 0 $widget_border_radius $widget_border_radius;
+        line-height: 1.6;
+
+        > :first-child {
+            margin-top: 0;
+        }
+
+        > :last-child {
+            margin-bottom: 0;
+        }
+    }
+}
+
 .blog-sidebox {
     ul {
         list-style: none;

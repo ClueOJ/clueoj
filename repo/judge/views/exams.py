@@ -9,7 +9,8 @@ from django.utils.translation import gettext_lazy as _
 from django.views import View
 from django.views.generic import TemplateView
 
-from judge.models import ExamCategory, ExamHostLocation, ExamProvince, ExamTag, ExamUserProgress, Problem, Submission
+from judge.models import ExamCategory, ExamHostLocation, ExamProvince, ExamTag, ExamUserProgress, Problem, \
+    SiteContentSettings, Submission
 from judge.tasks import rebuild_exams_snapshots
 from judge.utils.batch_scoring import scaled_score
 from judge.utils.celery import task_status_url_by_id
@@ -278,6 +279,9 @@ class ExamsListView(TitleMixin, TemplateView):
             'category_cards': self._category_cards(items, selected_category),
             'show_results': show_results,
             'all_exams_url': all_exams_url,
+            'exam_contribution_url': SiteContentSettings.objects.values_list(
+                'exam_contribution_url', flat=True,
+            ).first(),
         })
         if not show_results:
             return context

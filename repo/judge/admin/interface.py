@@ -1,7 +1,9 @@
 from django.contrib import admin
 from django.contrib.auth.models import User
 from django.contrib.flatpages.admin import FlatPageAdmin as OldFlatPageAdmin, FlatpageForm as OldFlatpageForm
+from django.core.exceptions import PermissionDenied
 from django.forms import ModelForm
+from django.shortcuts import redirect
 from django.urls import NoReverseMatch, reverse, reverse_lazy
 from django.utils.html import format_html
 from django.utils.translation import gettext_lazy as _
@@ -9,8 +11,44 @@ from mptt.admin import DraggableMPTTAdmin
 from reversion.admin import VersionAdmin
 
 from judge.dblock import LockModel
-from judge.models import NavigationBar
+from judge.models import NavigationBar, SiteContentSettings
 from judge.widgets import AdminHeavySelect2MultipleWidget, AdminHeavySelect2Widget, AdminMartorWidget
+
+
+class SiteContentSettingsForm(ModelForm):
+    class Meta:
+        model = SiteContentSettings
+        fields = ('welcome_enabled', 'welcome_title', 'welcome_body', 'exam_contribution_url')
+        widgets = {'welcome_body': AdminMartorWidget(attrs={'data-markdownfy-url': reverse_lazy('default_preview')})}
+
+
+@admin.register(SiteContentSettings)
+class SiteContentSettingsAdmin(admin.ModelAdmin):
+    form = SiteContentSettingsForm
+    fieldsets = (
+        (_('Homepage welcome box'), {'fields': ('welcome_enabled', 'welcome_title', 'welcome_body')}),
+        (_('Links'), {'fields': ('exam_contribution_url',)}),
+    )
+
+    def has_module_permission(self, request):
+        return request.user.is_superuser
+
+    def has_view_permission(self, request, obj=None):
+        return request.user.is_superuser
+
+    def has_change_permission(self, request, obj=None):
+        return request.user.is_superuser
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def changelist_view(self, request, extra_context=None):
+        if not self.has_change_permission(request):
+            raise PermissionDenied
+        return redirect('admin:judge_sitecontentsettings_change', 1)
 
 
 class NavigationBarAdmin(DraggableMPTTAdmin):

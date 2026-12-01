@@ -1,5 +1,30 @@
 @import "vars";
 
+.exam-library-heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.55em 1em;
+
+    h2 {
+        margin: 0;
+    }
+}
+
+.exam-contribution-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.55em;
+    min-height: 2.4em;
+    box-sizing: border-box;
+
+    &:focus-visible {
+        outline: 2px solid $color_link75;
+        outline-offset: 2px;
+    }
+}
+
 .exam-library-toolbar {
     display: flex;
     flex-wrap: wrap;

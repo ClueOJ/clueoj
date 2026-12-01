@@ -9903,6 +9903,33 @@ msgstr "Số bài chưa chấm xong tối đa mỗi người dùng, gồm cả b
 msgid "Exam library"
 msgstr "Thư viện đề thi"
 
+msgid "Contribute an exam"
+msgstr "Đóng góp đề thi"
+
+msgid "Site content and links"
+msgstr "Nội dung và liên kết"
+
+msgid "Homepage welcome box"
+msgstr "Hộp chào mừng trang chủ"
+
+msgid "Show welcome box"
+msgstr "Hiển thị hộp chào mừng"
+
+msgid "welcome title"
+msgstr "Tiêu đề"
+
+msgid "welcome content"
+msgstr "Nội dung"
+
+msgid "Links"
+msgstr "Liên kết"
+
+msgid "contribution form URL"
+msgstr "Link form đóng góp"
+
+msgid "Enter the HTTPS link that contributors use to open the form."
+msgstr "Nhập link HTTPS người đóng góp dùng để mở form."
+
 msgid "Search the exam library"
 msgstr "Tìm đề trong toàn thư viện"
 
