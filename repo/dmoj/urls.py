@@ -114,7 +114,7 @@ urlpatterns = [
     path('batch-submit/<uuid:batch_id>/start/', batch_submit.start, name='batch_submit_start'),
     path('import-users/', import_users.index, name='import_users'),
 
-    path('', blog.PostList.as_view(template_name='home.html', title=_('Home')), kwargs={'page': 1}, name='home'),
+    path('', blog.HomePage.as_view(title=_('Home')), kwargs={'page': 1}, name='home'),
     path('500/', exception),
     path('admin/', admin.site.urls),
     path('i18n/', include('django.conf.urls.i18n')),

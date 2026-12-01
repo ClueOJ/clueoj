@@ -1,7 +1,15 @@
 {% extends "base.html" %}
 
 {% block title_row %}
-    <h2>{{ _('Exam library') }}</h2>
+    <div class="exam-library-heading">
+        <h2>{{ _('Exam library') }}</h2>
+        {% if exam_contribution_url %}
+            <a href="{{ exam_contribution_url }}" class="button exam-contribution-link" target="_blank" rel="noopener noreferrer">
+                {{ _('Contribute an exam') }}
+                <i class="fa fa-external-link" aria-hidden="true"></i>
+            </a>
+        {% endif %}
+    </div>
 {% endblock %}
 
 {% block body %}

@@ -2,6 +2,7 @@ import re
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.core.validators import URLValidator
 from django.db import models
 from django.db.models import CASCADE
 from django.urls import reverse
@@ -12,7 +13,7 @@ from mptt.models import MPTTModel
 
 from judge.models.profile import Organization, Profile
 
-__all__ = ['MiscConfig', 'validate_regex', 'NavigationBar', 'BlogPost']
+__all__ = ['MiscConfig', 'SiteContentSettings', 'validate_regex', 'NavigationBar', 'BlogPost']
 
 
 class MiscConfig(models.Model):
@@ -25,6 +26,28 @@ class MiscConfig(models.Model):
     class Meta:
         verbose_name = _('configuration item')
         verbose_name_plural = _('miscellaneous configuration')
+
+
+class SiteContentSettings(models.Model):
+    id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
+    welcome_enabled = models.BooleanField(_('Show welcome box'), default=True)
+    welcome_title = models.CharField(_('welcome title'), max_length=200)
+    welcome_body = models.TextField(_('welcome content'), max_length=10000)
+    exam_contribution_url = models.URLField(
+        _('contribution form URL'),
+        max_length=2048,
+        default='https://docs.google.com/forms/d/e/1FAIpQLSdtBWCptOzCM_P9gmfK8KHJY5tHHBsTAqSYVcnShyRG-XPU3A/viewform',
+        validators=[URLValidator(schemes=['https'])],
+        help_text=_('Enter the HTTPS link that contributors use to open the form.'),
+    )
+
+    class Meta:
+        verbose_name = _('Site content and links')
+        verbose_name_plural = _('Site content and links')
+        constraints = [models.CheckConstraint(check=models.Q(id=1), name='site_content_settings_singleton')]
+
+    def __str__(self):
+        return str(self._meta.verbose_name)
 
 
 def validate_regex(regex):
