@@ -18,7 +18,8 @@ from judge.sitemap import sitemaps
 from judge.views import TitledTemplateView, api, blog, comment, contests, exams, judging_usage, language, license, \
     mailgun, organization, preview, problem, problem_manage, ranked_submission, register, resolver, stats, status, \
     storage_admin, submission, tag, tasks, ticket, two_factor, user, widgets
-from judge.views import batch_submit, conservative, exam_offline, import_users, invocations, notification
+from judge.views import batch_submit, conservative, exam_offline, import_users, invocations, notification, \
+    organization_notifications
 from judge.views.problem_data import ProblemDataView, ProblemSubmissionDiff, \
     problem_data_archive, problem_data_file, problem_init_view, search_external_problems, verify_external_problem
 from judge.views.register import ActivationView, RegistrationView
@@ -337,6 +338,14 @@ urlpatterns = [
         path('/edit', organization.EditOrganization.as_view(), name='edit_organization'),
         path('/users/add', organization.OrganizationAddMembers.as_view(), name='organization_add_members'),
         path('/users/remove', organization.OrganizationRemoveMembers.as_view(), name='organization_remove_members'),
+        path('/notifications/send/', organization_notifications.OrganizationNotificationView.as_view(),
+             name='organization_notification_send'),
+        path('/notifications/preview/',
+             organization_notifications.OrganizationNotificationView.as_view(preview_only=True, http_method_names=['post']),
+             name='organization_notification_preview'),
+        path('/notifications/sent/<uuid:dispatch_id>/',
+             organization_notifications.OrganizationNotificationView.as_view(http_method_names=['get', 'head']),
+             name='organization_notification_sent'),
         path('/extend-temporarily', organization.OrganizationTemporaryExtension.as_view(),
              name='organization_temporary_extension'),
         path('/kick', organization.KickUserWidgetView.as_view(), name='organization_user_kick'),

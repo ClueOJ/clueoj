@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+
+{% block body %}
+    <div class="centered-form">
+        {% if dispatch %}
+            <p role="status">
+                {% if dispatch.sent_count %}
+                    {% trans count=dispatch.sent_count %}Sent to {{ count }} user.{% pluralize %}Sent to {{ count }} users.{% endtrans %}
+                {% else %}
+                    {{ _('No notifications were sent.') }}
+                {% endif %}
+            </p>
+        {% elif recipient_count is not none %}
+            <p role="status">
+                {% trans count=recipient_count %}Found {{ count }} recipient.{% pluralize %}Found {{ count }} recipients.{% endtrans %}
+            </p>
+        {% endif %}
+        {% if skipped_usernames %}
+            <p>{{ _('Usernames skipped because they are not members') }}</p>
+            <ul>{% for username in skipped_usernames %}<li>{{ username }}</li>{% endfor %}</ul>
+        {% endif %}
+
+        <p id="organization-notification-quota">
+            {{ _('You have %(remaining)s/%(limit)s sends left today (Vietnam time).',
+                 remaining=remaining_sends, limit=daily_limit) }}
+        </p>
+        <form action="{{ url('organization_notification_preview', organization.slug) }}"
+              method="post" class="form-area organization-notification-form">
+            {% csrf_token %}
+            {{ form.non_field_errors() }}
+            {% for field in form.hidden_fields() %}{{ field.errors }}{{ field }}{% endfor %}
+            {% for field in form.visible_fields() %}
+                {{ field.errors }}
+                <p>
+                    {% if field.name == 'send_to_all' %}
+                        <label>{{ field }} {{ field.label }}</label>
+                    {% else %}
+                        {{ field.label_tag() }} {{ field }}
+                    {% endif %}
+                    {% if field.help_text %}<small class="helptext" id="{{ field.auto_id }}_help">{{ field.help_text }}</small>{% endif %}
+                </p>
+            {% endfor %}
+            <button type="submit" class="button inline-button">{{ _('Check recipients') }}</button>
+            <button type="submit" class="button inline-button" formaction="{{ url('organization_notification_send', organization.slug) }}"
+                    aria-describedby="organization-notification-quota"{% if not remaining_sends %} disabled{% endif %}>
+                {{ _('Send notification') }}
+            </button>
+        </form>
+        <p><a href="{{ url('organization_home', organization.slug) }}">{{ organization.name }}</a></p>
+    </div>
+{% endblock %}

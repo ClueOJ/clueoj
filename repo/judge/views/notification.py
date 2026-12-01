@@ -28,7 +28,7 @@ class NotificationList(NotificationMixin, TitleMixin, DiggPaginatorMixin, ListVi
     paginate_by = 50
 
     def get_queryset(self):
-        queryset = self.inbox()
+        queryset = self.inbox().select_related('dispatch')
         status = _status(self.request.GET.get('status'))
         if status != 'all':
             queryset = queryset.filter(read=status == 'read')
@@ -45,7 +45,9 @@ class NotificationDropdown(NotificationMixin, View):
     def get(self, request):
         unread = self.inbox().filter(read=False)
         return JsonResponse({
-            'items_html': render_to_string('notification/items.html', {'notifications': unread[:10]}, request=request),
+            'items_html': render_to_string('notification/items.html', {
+                'notifications': unread.select_related('dispatch')[:10],
+            }, request=request),
             'unread_count': request.profile.unread_notification_count,
         })
 

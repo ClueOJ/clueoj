@@ -1,6 +1,5 @@
 from uuid import uuid4
 
-from django import forms
 from django.contrib import admin
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.shortcuts import get_object_or_404, redirect
@@ -10,41 +9,9 @@ from django.utils.decorators import method_decorator
 from django.utils.translation import gettext_lazy as _
 from django.views.decorators.http import require_http_methods, require_safe
 
+from judge.forms import SendNotificationForm
 from judge.models import Notification, NotificationDispatch
 from judge.utils.notifications import broadcast_recipients, resolve_notification_recipients, send_admin_notification
-
-
-class SendNotificationForm(forms.Form):
-    dispatch_id = forms.UUIDField(widget=forms.HiddenInput)
-    send_to_all = forms.BooleanField(
-        label=_('Send to all accounts except yourself'),
-        help_text=_('This option ignores the username list.'),
-        required=False,
-    )
-    usernames = forms.CharField(
-        label=_('Usernames'),
-        help_text=_('Enter one username per line. Unknown usernames will be skipped.'),
-        required=False,
-        widget=forms.Textarea(attrs={
-            'rows': 8, 'class': 'vLargeTextField', 'spellcheck': 'false', 'autocapitalize': 'none',
-            'aria-describedby': 'id_usernames_help',
-        }),
-    )
-    title = forms.CharField(label=_('Title'), max_length=255, widget=forms.TextInput(attrs={'class': 'vTextField'}))
-    body = forms.CharField(label=_('Content'), required=False,
-                           widget=forms.Textarea(attrs={'rows': 5, 'class': 'vLargeTextField'}))
-    url = forms.CharField(label=_('Internal link'), max_length=2048, required=False,
-                          widget=forms.TextInput(attrs={'class': 'vTextField', 'placeholder': '/problems/'}))
-
-    def clean_usernames(self):
-        usernames = [line.strip() for line in self.cleaned_data['usernames'].splitlines()]
-        return list(dict.fromkeys(username for username in usernames if username))
-
-    def clean(self):
-        cleaned_data = super().clean()
-        if not cleaned_data.get('send_to_all') and cleaned_data.get('usernames') == []:
-            self.add_error('usernames', _('Enter at least one username.'))
-        return cleaned_data
 
 
 @admin.register(Notification)
@@ -106,5 +73,6 @@ class NotificationAdmin(admin.ModelAdmin):
     def sent_view(self, request, dispatch_id):
         if not self.has_send_permission(request):
             raise PermissionDenied
-        dispatch = get_object_or_404(NotificationDispatch, pk=dispatch_id, sender=request.user)
+        dispatch = get_object_or_404(NotificationDispatch, pk=dispatch_id, sender=request.user,
+                                     organization__isnull=True, organization_name='')
         return self.render_form(request, SendNotificationForm(initial={'dispatch_id': uuid4()}), dispatch=dispatch)

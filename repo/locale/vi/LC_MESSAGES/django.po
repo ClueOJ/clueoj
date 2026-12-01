@@ -10031,3 +10031,33 @@ msgstr "Khi chọn mục này, danh sách username sẽ được bỏ qua."
 
 msgid "Enter at least one username."
 msgstr "Nhập ít nhất một username."
+
+msgid "Send to all organization members except yourself"
+msgstr "Gửi cho tất cả thành viên, trừ bạn"
+
+msgid "Enter one username per line. Non-members will be skipped."
+msgstr "Nhập mỗi username một dòng. Username không thuộc tổ chức sẽ được bỏ qua."
+
+#, python-format
+msgid "Send notification to %(organization)s"
+msgstr "Gửi thông báo đến %(organization)s"
+
+msgid "Usernames skipped because they are not members"
+msgstr "Username ngoài danh sách thành viên đã bỏ qua"
+
+msgid "Notification dispatch not found."
+msgstr "Không tìm thấy lượt gửi thông báo."
+
+#, python-format
+msgid "From %(organization)s"
+msgstr "Từ tổ chức %(organization)s"
+
+msgid "System notification"
+msgstr "Thông báo hệ thống"
+
+#, python-format
+msgid "You have %(remaining)s/%(limit)s sends left today (Vietnam time)."
+msgstr "Bạn còn %(remaining)s/%(limit)s lượt gửi hôm nay (giờ Việt Nam)."
+
+msgid "You have reached the daily organization notification limit."
+msgstr "Bạn đã hết lượt gửi thông báo cho tổ chức hôm nay."
