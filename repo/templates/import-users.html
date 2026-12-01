@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block body %}
+    <div class="centered-form">
+        <p><a href="{{ url('import_users') }}?sample=1">Tải CSV mẫu</a></p>
+        <p>Dùng slug trên URL của tổ chức cho cột <code>org</code>. Phân cách nhiều slug bằng <code>|</code>.</p>
+        <p>Để trống <code>password</code> để OJ tự sinh mật khẩu. CSV kết quả chứa mật khẩu của cả lô.</p>
+        <form method="post" enctype="multipart/form-data" class="form-area">
+            {% csrf_token %}
+            {{ form.as_p() }}
+            <p>Tối đa {{ max_rows }} tài khoản và 2 MiB mỗi tệp.</p>
+            <button type="submit" class="button">Import</button>
+        </form>
+    </div>
+{% endblock %}

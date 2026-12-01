@@ -18,7 +18,7 @@ from judge.sitemap import sitemaps
 from judge.views import TitledTemplateView, api, blog, comment, contests, exams, judging_usage, language, license, \
     mailgun, organization, preview, problem, problem_manage, ranked_submission, register, resolver, stats, status, \
     storage_admin, submission, tag, tasks, ticket, two_factor, user, widgets
-from judge.views import batch_submit, conservative, exam_offline, invocations
+from judge.views import batch_submit, conservative, exam_offline, import_users, invocations
 from judge.views.problem_data import ProblemDataView, ProblemSubmissionDiff, \
     problem_data_archive, problem_data_file, problem_init_view, search_external_problems, verify_external_problem
 from judge.views.register import ActivationView, RegistrationView
@@ -112,6 +112,7 @@ urlpatterns = [
     path('batch-submit/<uuid:batch_id>/', batch_submit.detail, name='batch_submit_detail'),
     path('batch-submit/<uuid:batch_id>/upload/', batch_submit.upload, name='batch_submit_upload'),
     path('batch-submit/<uuid:batch_id>/start/', batch_submit.start, name='batch_submit_start'),
+    path('import-users/', import_users.index, name='import_users'),
 
     path('', blog.PostList.as_view(template_name='home.html', title=_('Home')), kwargs={'page': 1}, name='home'),
     path('500/', exception),
