@@ -1,6 +1,14 @@
 {% for notification in notifications %}
-    <article class="notification-item{% if not notification.read %} notification-unread{% endif %}">
+    {% set organization_name = notification.dispatch.organization_name if notification.dispatch else '' %}
+    <article class="notification-item{% if not notification.read %} notification-unread{% endif %}{% if not organization_name %} notification-system{% endif %}">
         <div>
+            <span class="notification-source">
+                {% if organization_name %}
+                    {{ _('From %(organization)s', organization=organization_name) }}
+                {% else %}
+                    {{ _('System notification') }}
+                {% endif %}
+            </span>
             {% if notification.url %}
                 <a class="notification-title" href="{{ notification.url }}">{{ notification.title }}</a>
             {% else %}

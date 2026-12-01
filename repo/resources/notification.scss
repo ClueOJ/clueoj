@@ -110,9 +110,42 @@
     > div { flex: 1 1 11em; min-width: 0; overflow-wrap: anywhere; }
 
     &.notification-unread { background: $color_primary5; }
+
+    &.notification-system {
+        border-inline-start: 3px solid $color_link75;
+
+        &.notification-unread { background: rgba($color_link75, 0.10); }
+    }
 }
 
 .notification-title { font-weight: bold; }
 .notification-body { white-space: pre-wrap; }
+.notification-source {
+    display: block;
+    margin-bottom: 0.25em;
+    color: $color_primary66;
+    font-size: 0.85em;
+}
+.notification-system .notification-source {
+    box-sizing: border-box;
+    width: fit-content;
+    max-width: 100%;
+    padding: 0.1em 0.45em;
+    border-radius: $widget_border_radius;
+    background: rgba($color_link75, 0.18);
+    color: $color_primary90;
+    font-weight: 600;
+}
 .notification-time { display: block; color: $color_primary66; font-size: 0.85em; }
 .notification-status, .notification-empty { margin: 0; padding: 0.75em 1em; }
+
+.organization-notification-form {
+    label, .helptext { display: block; }
+    label { margin-bottom: 0.25em; }
+    .helptext { margin-top: 0.25em; }
+
+    input[type="text"], textarea {
+        box-sizing: border-box;
+        width: 100%;
+    }
+}

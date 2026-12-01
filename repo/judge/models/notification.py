@@ -12,6 +12,8 @@ class NotificationQuerySet(models.QuerySet):
 
 class Notification(models.Model):
     recipient = models.ForeignKey('Profile', on_delete=models.CASCADE, related_name='notifications')
+    dispatch = models.ForeignKey('NotificationDispatch', on_delete=models.SET_NULL, null=True, blank=True,
+                                 related_name='+')
     title = models.CharField(_('title'), max_length=255)
     body = models.TextField(_('body'), blank=True)
     url = models.CharField(_('target link'), max_length=2048, blank=True)
@@ -33,6 +35,13 @@ class Notification(models.Model):
 class NotificationDispatch(models.Model):
     id = models.UUIDField(primary_key=True, editable=False)
     sender = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name='+')
+    organization = models.ForeignKey('Organization', on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    organization_name = models.CharField(max_length=128, blank=True, default='')
     created_at = models.DateTimeField(auto_now_add=True)
     sent_count = models.PositiveIntegerField(default=0)
     skipped_usernames = models.JSONField(default=list, blank=True)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=['organization', 'sender', 'created_at'], name='judge_notif_org_sender_day_idx'),
+        ]

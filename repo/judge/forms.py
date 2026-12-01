@@ -454,6 +454,45 @@ class TagProblemAssignForm(Form):
     )
 
 
+class SendNotificationForm(Form):
+    dispatch_id = forms.UUIDField(widget=forms.HiddenInput)
+    send_to_all = forms.BooleanField(
+        label=_('Send to all accounts except yourself'),
+        help_text=_('This option ignores the username list.'),
+        required=False,
+    )
+    usernames = forms.CharField(
+        label=_('Usernames'),
+        help_text=_('Enter one username per line. Unknown usernames will be skipped.'),
+        required=False,
+        widget=forms.Textarea(attrs={
+            'rows': 8, 'class': 'vLargeTextField', 'spellcheck': 'false', 'autocapitalize': 'none',
+            'aria-describedby': 'id_usernames_help',
+        }),
+    )
+    title = forms.CharField(label=_('Title'), max_length=255, widget=forms.TextInput(attrs={'class': 'vTextField'}))
+    body = forms.CharField(label=_('Content'), required=False,
+                           widget=forms.Textarea(attrs={'rows': 5, 'class': 'vLargeTextField'}))
+    url = forms.CharField(label=_('Internal link'), max_length=2048, required=False,
+                          widget=forms.TextInput(attrs={'class': 'vTextField', 'placeholder': '/problems/'}))
+
+    def __init__(self, *args, organization=False, **kwargs):
+        super().__init__(*args, **kwargs)
+        if organization:
+            self.fields['send_to_all'].label = _('Send to all organization members except yourself')
+            self.fields['usernames'].help_text = _('Enter one username per line. Non-members will be skipped.')
+
+    def clean_usernames(self):
+        usernames = [line.strip() for line in self.cleaned_data['usernames'].splitlines()]
+        return list(dict.fromkeys(username for username in usernames if username))
+
+    def clean(self):
+        cleaned_data = super().clean()
+        if not cleaned_data.get('send_to_all') and cleaned_data.get('usernames') == []:
+            self.add_error('usernames', _('Enter at least one username.'))
+        return cleaned_data
+
+
 class OrganizationForm(ModelForm):
     def __init__(self, *args, **kwargs):
         self.user = kwargs.pop('user', None)

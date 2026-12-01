@@ -145,6 +145,11 @@
                                 <a href="{{ url('blog_post_create_organization', organization.slug) }}">{{ _('Create blog post') }}</a>
                             </div>
                         {% endif %}
+                        {% if is_organization_admin and organization.is_paid_plan %}
+                            <div>
+                                <a href="{{ url('organization_notification_send', organization.slug) }}">{{ _('Send notification') }}</a>
+                            </div>
+                        {% endif %}
                         <div>
                             <a href="{{ url('edit_organization', organization.slug) }}">{{ _('Edit organization') }}</a>
                         </div>
