@@ -397,6 +397,7 @@ class SubmissionsListBase(DiggPaginatorMixin, TitleMixin, ListView):
     template_name = 'submission/list.html'
     context_object_name = 'submissions'
     first_page_href = None
+    show_submission_stats = True
 
     def get_result_data(self):
         result = self._get_result_data()
@@ -520,8 +521,10 @@ class SubmissionsListBase(DiggPaginatorMixin, TitleMixin, ListView):
         context['all_organizations'] = self.get_searchable_organizations()
         context['selected_organization'] = self.selected_organization
 
-        context['results_json'] = mark_safe(json.dumps(self.get_result_data()))
-        context['results_colors_json'] = mark_safe(json.dumps(settings.DMOJ_STATS_SUBMISSION_RESULT_COLORS))
+        context['show_submission_stats'] = self.show_submission_stats
+        if self.show_submission_stats:
+            context['results_json'] = mark_safe(json.dumps(self.get_result_data()))
+            context['results_colors_json'] = mark_safe(json.dumps(settings.DMOJ_STATS_SUBMISSION_RESULT_COLORS))
 
         context['page_suffix'] = suffix = ('?' + self.request.GET.urlencode()) if self.request.GET else ''
         context['first_page_href'] = (self.first_page_href or '.') + suffix
@@ -557,7 +560,9 @@ class SubmissionsListBase(DiggPaginatorMixin, TitleMixin, ListView):
                 raise Http404()
 
         if 'results' in request.GET:
-            return JsonResponse(self.get_result_data())
+            if self.show_submission_stats:
+                return JsonResponse(self.get_result_data())
+            return HttpResponse(status=204)
 
         return super(SubmissionsListBase, self).get(request, *args, **kwargs)
 
@@ -766,6 +771,14 @@ class AllSubmissions(InfinitePaginationMixin, SubmissionsListBase):
     stats_update_interval = 3600
 
     @property
+    def has_submission_filters(self):
+        return bool(self.selected_organization or self.selected_languages or self.selected_statuses)
+
+    @property
+    def show_submission_stats(self):
+        return self.in_contest or not self.has_submission_filters
+
+    @property
     def use_infinite_pagination(self):
         return not self.in_contest
 
@@ -780,8 +793,7 @@ class AllSubmissions(InfinitePaginationMixin, SubmissionsListBase):
         return context
 
     def _get_result_data(self, queryset=None):
-        if queryset is not None or self.in_contest or self.selected_languages or \
-           self.selected_statuses or self.selected_organization:
+        if queryset is not None or self.in_contest or self.has_submission_filters:
             return super(AllSubmissions, self)._get_result_data(queryset)
 
         key = 'global_submission_result_data'
