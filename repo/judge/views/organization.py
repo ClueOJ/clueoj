@@ -1075,6 +1075,10 @@ class SubmissionListOrganization(InfinitePaginationMixin, PrivateOrganizationMix
     template_name = 'organization/submission-list.html'
     permission_bypass = ['judge.view_all_submission']
 
+    @property
+    def show_submission_stats(self):
+        return not self.has_submission_filters
+
     def _get_queryset(self):
         query_set = super(SubmissionListOrganization, self)._get_queryset()
         query_set = query_set.filter(problem__organizations=self.organization)
