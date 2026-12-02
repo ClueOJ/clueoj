@@ -8,7 +8,7 @@ from django.utils.encoding import smart_str
 from django.views.generic.list import BaseListView
 
 from judge.jinja2.gravatar import gravatar
-from judge.models import Comment, Contest, ExamTag, Organization, Problem, Profile, Tag, TagGroup
+from judge.models import Comment, Contest, ExamTag, Organization, Problem, Profile
 from judge.utils.problem_mirror import get_mirrorable_source_queryset
 
 
@@ -105,17 +105,6 @@ class OrganizationUserSelect2View(Select2View):
 
     def get_name(self, obj):
         return obj.username + (f' | {obj.name}' if obj.name else '')
-
-
-class TagGroupSelect2View(Select2View):
-    def get_queryset(self):
-        return TagGroup.objects.filter(code__icontains=self.term, name__icontains=self.term)
-
-
-class TagSelect2View(Select2View):
-    def get_queryset(self):
-        return Tag.objects.filter(code__icontains=self.term, name__icontains=self.term,
-                                  group__code__icontains=self.term, group__name__icontains=self.term)
 
 
 class ExamTagSelect2View(Select2View):
