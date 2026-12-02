@@ -399,6 +399,10 @@ class SubmissionsListBase(DiggPaginatorMixin, TitleMixin, ListView):
     first_page_href = None
     show_submission_stats = True
 
+    @property
+    def has_submission_filters(self):
+        return bool(self.selected_organization or self.selected_languages or self.selected_statuses)
+
     def get_result_data(self):
         result = self._get_result_data()
         for category in result['categories']:
@@ -769,10 +773,6 @@ def single_submission(request):
 
 class AllSubmissions(InfinitePaginationMixin, SubmissionsListBase):
     stats_update_interval = 3600
-
-    @property
-    def has_submission_filters(self):
-        return bool(self.selected_organization or self.selected_languages or self.selected_statuses)
 
     @property
     def show_submission_stats(self):
