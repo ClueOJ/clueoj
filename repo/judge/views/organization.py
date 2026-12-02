@@ -6,9 +6,10 @@ from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin, PermissionRequiredMixin
 from django.contrib.auth.models import Group, Permission
 from django.core import signing
-from django.db import transaction
 from django.core.exceptions import ImproperlyConfigured, PermissionDenied
 from django.core.management.base import CommandError
+from django.core.paginator import EmptyPage
+from django.db import connections, transaction
 from django.db.models import Case, CharField, Count, FilteredRelation, Max, Q, Sum, When
 from django.db.models.expressions import F, Value
 from django.db.models.functions import Coalesce
@@ -28,7 +29,7 @@ from judge.forms import FREE_ORGANIZATION_PLAN_MESSAGE, OrganizationForm
 from judge.models import BlogPost, Comment, Contest, Language, Organization, OrganizationRequest, \
     Problem, Profile, StorageProblemUsage, StorageSystemStatus
 from judge.tasks import on_new_problem
-from judge.utils.infinite_paginator import InfinitePaginationMixin
+from judge.utils.infinite_paginator import InfinitePage, InfinitePaginationMixin
 from judge.utils.organization import default_paid_until, get_organization_code_prefix, organization_today
 from judge.utils.polygon_import import import_polygon_package
 from judge.utils.ranker import ranker
@@ -1083,6 +1084,54 @@ class SubmissionListOrganization(InfinitePaginationMixin, PrivateOrganizationMix
         query_set = super(SubmissionListOrganization, self)._get_queryset()
         query_set = query_set.filter(problem__organizations=self.organization)
         return query_set
+
+    def _use_submission_window(self, queryset):
+        return (not self.has_submission_filters and not getattr(self.request, 'offline_attempt', None)
+                and connections[queryset.db].vendor == 'mysql')
+
+    @cached_property
+    def _visible_submission_problem_ids(self):
+        return list(Problem.get_visible_problems(self.request.user).filter(organizations=self.organization)
+                    .order_by().values_list('pk', flat=True))
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        if self._use_submission_window(queryset):
+            # Narrow the index ranges while keeping the live permission checks in SQL.
+            queryset = queryset.filter(problem_id__in=self._visible_submission_problem_ids)
+        return queryset
+
+    def get_infinite_page(self, queryset, page_number, page_size, paginator):
+        fallback = super().get_infinite_page
+        if (page_number < 1 or not self._use_submission_window(queryset)
+                or not self._visible_submission_problem_ids):
+            return fallback(queryset, page_number, page_size, paginator)
+
+        offset = (page_number - 1) * page_size
+        window_size = (self.pad_pages + 1) * page_size + 1
+        candidates = queryset.values_list('pk', flat=True)[offset:offset + window_size]
+        connection = connections[queryset.db]
+        sql, params = candidates.query.get_compiler(using=queryset.db).as_sql()
+        table = connection.ops.quote_name(queryset.model._meta.db_table)
+        from_clause = f'FROM {table} '
+        if from_clause not in sql:
+            return fallback(queryset, page_number, page_size, paginator)
+        # Reading these ranges beats scanning the global primary key for sparse organizations.
+        sql = sql.replace(from_clause, from_clause + 'FORCE INDEX (judge_sub_problem_date_idx) ', 1)
+        with connection.cursor() as cursor:
+            cursor.execute(sql, params)
+            ids = [row[0] for row in cursor.fetchall()]
+
+        if not ids and page_number > 1:
+            raise EmptyPage()
+        page_ids = ids[:page_size]
+        rows = list(queryset.filter(pk__in=page_ids))
+        if [row.pk for row in rows] != page_ids:
+            # A submission or its visibility changed while the page was being loaded.
+            self.__dict__.pop('_visible_submission_problem_ids', None)
+            return fallback(super().get_queryset(), page_number, page_size, paginator)
+        return InfinitePage(rows, page_number, queryset, page_size, self.pad_pages, paginator,
+                            lookahead_count=max(0, len(ids) - page_size))
 
     def get_context_data(self, **kwargs):
         context = super(SubmissionListOrganization, self).get_context_data(**kwargs)

@@ -9,7 +9,7 @@ from django.utils.inspect import method_has_no_args
 
 
 class InfinitePage(collections.abc.Sequence):
-    def __init__(self, object_list, number, unfiltered_queryset, page_size, pad_pages, paginator):
+    def __init__(self, object_list, number, unfiltered_queryset, page_size, pad_pages, paginator, *, lookahead_count=None):
         self.object_list = list(object_list)
         self.number = number
         self.unfiltered_queryset = unfiltered_queryset
@@ -17,6 +17,8 @@ class InfinitePage(collections.abc.Sequence):
         self.pad_pages = pad_pages
         self.num_pages = 1e3000
         self.paginator = paginator
+        if lookahead_count is not None:
+            self._after_up_to_pad = lookahead_count
 
     def __repr__(self):
         return '<Page %s of many>' % self.number
@@ -116,6 +118,9 @@ class InfinitePaginationMixin:
     def use_infinite_pagination(self):
         return True
 
+    def get_infinite_page(self, queryset, page_number, page_size, paginator):
+        return infinite_paginate(queryset, page_number, page_size, self.pad_pages, paginator)
+
     def paginate_queryset(self, queryset, page_size):
         if not self.use_infinite_pagination:
             paginator, page, object_list, has_other = super().paginate_queryset(queryset, page_size)
@@ -130,7 +135,7 @@ class InfinitePaginationMixin:
             raise Http404('Page cannot be converted to an int.')
         try:
             paginator = DummyPaginator(page_size)
-            page = infinite_paginate(queryset, page_number, page_size, self.pad_pages, paginator)
+            page = self.get_infinite_page(queryset, page_number, page_size, paginator)
             return paginator, page, page.object_list, page.has_other_pages()
         except InvalidPage as e:
             raise Http404('Invalid page (%(page_number)s): %(message)s' % {

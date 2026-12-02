@@ -1,9 +1,17 @@
 from django.test import SimpleTestCase
 
-from judge.utils.infinite_paginator import infinite_paginate
+from judge.utils.infinite_paginator import InfinitePage, infinite_paginate
 
 
 class InfinitePaginatorTestCase(SimpleTestCase):
+    def test_precomputed_lookahead(self):
+        for count in (0, 1, 20, 21):
+            with self.subTest(count=count):
+                expected = infinite_paginate(range(10 + count), 1, 10, 2)
+                page = InfinitePage(range(10), 1, None, 10, 2, None, lookahead_count=count)
+                self.assertEqual(page.page_range, expected.page_range)
+                self.assertEqual(page.has_next(), expected.has_next())
+
     def test_first_page(self):
         self.assertEqual(infinite_paginate(range(1, 101), 1, 10, 2).object_list, list(range(1, 11)))
 
