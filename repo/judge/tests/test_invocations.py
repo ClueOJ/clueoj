@@ -1,5 +1,6 @@
 import tempfile
 import uuid
+from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -10,6 +11,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import IntegrityError, transaction
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
+from django.utils import timezone
 
 from judge.models import Language, Problem, ProblemInvocationSource, ProblemTestCase, Submission, SubmissionTestCase
 from judge.models.tests.util import CommonDataMixin, create_problem
@@ -358,31 +360,69 @@ class InvocationTests(CommonDataMixin, TestCase):
         from judge.models import ContestJudgingPriority, ContestSubmission, SubmissionSource
         from judge.models.tests.util import create_contest, create_contest_participation, create_contest_problem
 
-        contest = create_contest(key='prioritycontest', run_pretests_only=True)
+        start = timezone.now()
+        end = start + timedelta(hours=1)
+        tick = timedelta(microseconds=1)
+        contest = create_contest(key='prioritycontest', run_pretests_only=True, start_time=start, end_time=end)
         participation = create_contest_participation(contest=contest, user=self.user.profile)
         contest_problem = create_contest_problem(contest=contest, problem=self.problem, is_pretested=True)
-        for in_contest, selected, expected_priorities in (
-                (False, False, (2, 3, 4, 4)), (True, False, (1, 3, 4, 4)),
-                (True, True, (0, 0, 0, 0)), (False, True, (2, 3, 4, 4))):
+        for in_contest, selected, dispatch_time, expected_priorities in (
+                (False, False, start, (2, 3, 4, 4)),
+                (True, False, start, (1, 3, 4, 4)),
+                (True, True, start - tick, (1, 3, 4, 4)),
+                (True, True, start, (0, 0, 0, 0)),
+                (True, True, end - tick, (0, 0, 0, 0)),
+                (True, True, end, (1, 3, 4, 4)),
+                (True, True, end + tick, (1, 3, 4, 4)),
+                (False, True, start, (2, 3, 4, 4))):
             if selected:
                 ContestJudgingPriority.objects.get_or_create(contest=contest)
             for (rejudge, batch_rejudge), expected in zip(
                     ((False, False), (True, False), (False, True), (True, True)), expected_priorities):
                 with self.subTest(in_contest=in_contest, selected=selected, rejudge=rejudge,
-                                  batch_rejudge=batch_rejudge):
+                                  batch_rejudge=batch_rejudge, dispatch_time=dispatch_time):
                     sub = Submission.objects.create(problem=self.problem, user=self.user.profile,
                                                     language=self.language, status='D')
                     SubmissionSource.objects.create(submission=sub, source='print(1)')
                     if in_contest:
                         ContestSubmission.objects.create(submission=sub, problem=contest_problem,
                                                          participation=participation)
-                    with patch('judge.judgeapi.judge_request', return_value={
-                            'name': 'submission-received', 'submission-id': sub.pk}) as send:
+                    with patch('judge.judgeapi.timezone.now', return_value=dispatch_time), \
+                            patch('judge.judgeapi.judge_request', return_value={
+                                'name': 'submission-received', 'submission-id': sub.pk}) as send:
                         with self.captureOnCommitCallbacks(execute=True):
                             judge_submission(sub, rejudge=rejudge, batch_rejudge=batch_rejudge)
                     self.assertEqual(send.call_args[0][0]['priority'], expected)
                     sub.refresh_from_db()
                     self.assertEqual(sub.is_pretested, in_contest)
+
+    def test_rejudge_priority_is_evaluated_at_handoff_after_commit(self):
+        from judge.judgeapi import judge_submission
+        from judge.models import ContestJudgingPriority, ContestSubmission, SubmissionSource
+        from judge.models.tests.util import create_contest, create_contest_participation, create_contest_problem
+
+        end = timezone.now()
+        contest = create_contest(key='endingcontest', start_time=end - timedelta(hours=1), end_time=end)
+        ContestJudgingPriority.objects.create(contest=contest)
+        participation = create_contest_participation(contest=contest, user=self.user.profile, virtual=1,
+                                                     real_start=end - timedelta(minutes=5))
+        self.assertGreater(participation.end_time, end)
+        contest_problem = create_contest_problem(contest=contest, problem=self.problem)
+        for batch_rejudge, priority in ((False, 3), (True, 4)):
+            with self.subTest(batch_rejudge=batch_rejudge):
+                submission = Submission.objects.create(problem=self.problem, user=self.user.profile,
+                                                       language=self.language, status='D')
+                SubmissionSource.objects.create(submission=submission, source='print(1)')
+                ContestSubmission.objects.create(submission=submission, problem=contest_problem,
+                                                 participation=participation)
+                with patch('judge.judgeapi.timezone.now', return_value=end - timedelta(seconds=1)) as clock, \
+                        patch('judge.judgeapi.judge_request', return_value={
+                            'name': 'submission-received', 'submission-id': submission.pk}) as send:
+                    with self.captureOnCommitCallbacks(execute=True):
+                        self.assertTrue(judge_submission(submission, rejudge=True, batch_rejudge=batch_rejudge))
+                        send.assert_not_called()
+                        clock.return_value = end
+                    self.assertEqual(send.call_args.args[0]['priority'], priority)
 
     def test_dispatch_task_redelivery_does_not_recreate_submissions(self):
         from judge.tasks.invocations import dispatch_invocation

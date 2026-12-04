@@ -160,9 +160,14 @@ def _send_submission(submission, rejudge, batch_rejudge, judge_id, dispatch_id=N
     pending = Submission.objects.filter(pk=submission.pk, status__in=Submission.IN_PROGRESS_GRADING_STATUS)
     if dispatch_id:
         pending = pending.filter(batch_scoring__dispatch_id=dispatch_id)
-    priority_contests = ContestJudgingPriority.objects.filter(contest_id=OuterRef('contest__participation__contest_id'))
+    now = timezone.now()
+    running_priority_contests = ContestJudgingPriority.objects.filter(
+        contest_id=OuterRef('contest__participation__contest_id'),
+        contest__start_time__lte=now,
+        contest__end_time__gt=now,
+    )
     run = (pending.select_related('problem__mirror_of', 'language', 'user', 'source', 'contest__participation')
-           .annotate(is_priority_contest=Exists(priority_contests)).first())
+           .annotate(is_running_priority_contest=Exists(running_priority_contests)).first())
     if run is None:
         return False
     dispatch_id = (run.batch_scoring or {}).get('dispatch_id')
@@ -187,7 +192,7 @@ def _send_submission(submission, rejudge, batch_rejudge, judge_id, dispatch_id=N
 
     if hasattr(submission, 'invocation_item'):
         priority = DEFAULT_PRIORITY
-    elif submission.is_priority_contest:
+    elif submission.is_running_priority_contest:
         priority = SELECTED_CONTEST_PRIORITY
     elif batch_rejudge:
         priority = BATCH_REJUDGE_PRIORITY
