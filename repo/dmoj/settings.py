@@ -234,7 +234,6 @@ MATHOID_CACHE_URL = False
 TEXOID_GZIP = False
 TEXOID_META_CACHE = 'default'
 TEXOID_META_CACHE_TTL = 86400
-DMOJ_NEWSLETTER_ID_ON_REGISTER = None
 
 BAD_MAIL_PROVIDERS = ()
 BAD_MAIL_PROVIDER_REGEX = ()
@@ -701,6 +700,9 @@ try:
         exec(f.read(), globals())
 except IOError:
     pass
+
+# Retire the contest newsletter on installations with older local settings.
+INSTALLED_APPS = tuple(app for app in INSTALLED_APPS if app.partition('.')[0] != 'newsletter')
 
 # Local data clearing is rule-driven only: the hourly storage-apply-eviction-rules
 # beat applies admin-defined rules, and superadmins can evict individual problems

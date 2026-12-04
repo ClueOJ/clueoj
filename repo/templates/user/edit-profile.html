@@ -333,14 +333,6 @@
             <div class="settings" style="padding-top:0.7em">
                 <div class="pane">
                     <table border="0">
-                        {% if form.newsletter %}
-                            <tr><td>
-                                {{ form.newsletter }}
-                                <label for="id_newsletter" style="float: unset" class="inline-header grayed">
-                                        {{- _('Notify me about upcoming contests') -}}
-                                </label>
-                            </td></tr>
-                        {% endif %}
                         <tr><td>
                             {{ form.test_site }}
                             <label for="id_test_site" style="float: unset" class="inline-header grayed">

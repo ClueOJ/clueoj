@@ -67,6 +67,16 @@
             color: red;
         }
 
+        .email-purposes {
+            font-size: 0.9em;
+            margin: 0.35em 0 0.6em;
+        }
+
+        .email-purposes ul {
+            margin: 0.25em 0 0;
+            padding-inline-start: 1.4em;
+        }
+
         small {
             font-size: 0.7em;
             padding-left: 0.6em;
@@ -150,7 +160,19 @@
             {% endif %}
 
             <div class="block-header">{{ _('Email') }}<small>({{ _('please choose a popular email provider, e.g. gmail') }})</small></div>
-            <span class="fullwidth{% if form.email.errors %}-error{% endif %}">{{ form.email }}</span>
+            <div id="registration-email-purposes" class="email-purposes">
+                <div>{{ _('How ClueOJ uses your email:') }}</div>
+                <ul>
+                    <li>{{ _('Prevent spam and duplicate registrations by checking whether your email is already in use.') }}</li>
+                    <li>{{ _('Send a password reset link when you request one.') }}</li>
+                    <li>{{ _('Display your avatar through Gravatar, which receives a hash of your email when the image loads.') }}</li>
+                    <li>{{ _('Send an account confirmation link if email confirmation is enabled.') }}</li>
+                    <li>{{ _('Link your account using the email from Google, Facebook, or GitHub when you choose to sign in with one of those services.') }}</li>
+                </ul>
+            </div>
+            <span class="fullwidth{% if form.email.errors %}-error{% endif %}">
+                {{ form.email.as_widget(attrs={'aria-describedby': 'registration-email-purposes'}) }}
+            </span>
             {% if form.email.errors %}
                 <div class="form-field-error">{{ form.email.errors }}</div>
             {% endif %}
@@ -194,13 +216,6 @@
             {{ form.organizations }}
             {% if form.organizations.errors %}
                 <div class="form-field-error">{{ form.organizations.errors }}</div>
-            {% endif %}
-
-            {% if form.newsletter %}
-                <div style="padding-top: 0.5em;">{{ form.newsletter }}
-                    <label for="id_newsletter" style="float: unset;"
-                           class="inline-header grayed">{{ _('Notify me about upcoming contests') }}</label>
-                </div>
             {% endif %}
 
             {% if form.captcha %}

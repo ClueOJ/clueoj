@@ -6732,6 +6732,30 @@ msgstr "có thể bỏ trống"
 msgid "please choose a popular email provider, e.g. gmail"
 msgstr "hãy chọn một địa chỉ mail thông dụng, ví dụ như gmail"
 
+#: templates/registration/registration_form.html:164
+msgid "How ClueOJ uses your email:"
+msgstr "ClueOJ dùng email của bạn cho các mục đích sau:"
+
+#: templates/registration/registration_form.html:166
+msgid "Prevent spam and duplicate registrations by checking whether your email is already in use."
+msgstr "Chống spam và đăng ký trùng bằng cách kiểm tra email đã được dùng cho tài khoản khác hay chưa."
+
+#: templates/registration/registration_form.html:167
+msgid "Send a password reset link when you request one."
+msgstr "Gửi liên kết đặt lại mật khẩu khi bạn yêu cầu."
+
+#: templates/registration/registration_form.html:168
+msgid "Display your avatar through Gravatar, which receives a hash of your email when the image loads."
+msgstr "Hiển thị ảnh đại diện qua Gravatar. Khi ảnh được tải, Gravatar nhận mã băm của email."
+
+#: templates/registration/registration_form.html:169
+msgid "Send an account confirmation link if email confirmation is enabled."
+msgstr "Gửi liên kết xác nhận đăng ký khi tính năng xác nhận qua email được bật."
+
+#: templates/registration/registration_form.html:170
+msgid "Link your account using the email from Google, Facebook, or GitHub when you choose to sign in with one of those services."
+msgstr "Liên kết tài khoản bằng email do Google, Facebook hoặc GitHub cung cấp khi bạn chọn đăng nhập qua dịch vụ đó."
+
 #: templates/registration/registration_form.html:177
 msgid "(again, for confirmation)"
 msgstr "(xác nhận mật khẩu)"
