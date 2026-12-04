@@ -215,7 +215,7 @@ class TestDataLockTests(TestCase):
         from judge.judgeapi import _send_submission
         sub = self.submission(token='new-run')
         with patch('judge.judgeapi.judge_request') as send:
-            accepted = _send_submission(sub, False, False, None, 1, dispatch_id='old-run')
+            accepted = _send_submission(sub, False, False, None, dispatch_id='old-run')
         self.assertFalse(accepted)
         send.assert_not_called()
 

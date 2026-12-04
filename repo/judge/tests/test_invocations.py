@@ -348,23 +348,28 @@ class InvocationTests(CommonDataMixin, TestCase):
                         'name': 'submission-received', 'submission-id': sub.pk}) as judge_request:
                     with self.captureOnCommitCallbacks(execute=True):
                         judge_submission(sub, rejudge=rejudge, batch_rejudge=batch_rejudge)
-                self.assertEqual(judge_request.call_args[0][0]['priority'], 1)
+                self.assertEqual(judge_request.call_args[0][0]['priority'], 2)
                 sub.refresh_from_db()
                 self.assertFalse(sub.is_pretested)
                 self.assertEqual(sub.rejudged_date is not None, rejudge or batch_rejudge)
 
     def test_regular_submission_priorities_are_preserved(self):
         from judge.judgeapi import judge_submission
-        from judge.models import ContestSubmission, SubmissionSource
+        from judge.models import ContestJudgingPriority, ContestSubmission, SubmissionSource
         from judge.models.tests.util import create_contest, create_contest_participation, create_contest_problem
 
         contest = create_contest(key='prioritycontest', run_pretests_only=True)
         participation = create_contest_participation(contest=contest, user=self.user.profile)
         contest_problem = create_contest_problem(contest=contest, problem=self.problem, is_pretested=True)
-        for in_contest in (False, True):
-            for rejudge, batch_rejudge, expected in ((False, False, 0 if in_contest else 1),
-                                                     (True, False, 2), (False, True, 3)):
-                with self.subTest(in_contest=in_contest, rejudge=rejudge, batch_rejudge=batch_rejudge):
+        for in_contest, selected, expected_priorities in (
+                (False, False, (2, 3, 4, 4)), (True, False, (1, 3, 4, 4)),
+                (True, True, (0, 0, 0, 0)), (False, True, (2, 3, 4, 4))):
+            if selected:
+                ContestJudgingPriority.objects.get_or_create(contest=contest)
+            for (rejudge, batch_rejudge), expected in zip(
+                    ((False, False), (True, False), (False, True), (True, True)), expected_priorities):
+                with self.subTest(in_contest=in_contest, selected=selected, rejudge=rejudge,
+                                  batch_rejudge=batch_rejudge):
                     sub = Submission.objects.create(problem=self.problem, user=self.user.profile,
                                                     language=self.language, status='D')
                     SubmissionSource.objects.create(submission=sub, source='print(1)')
@@ -465,11 +470,10 @@ class InvocationTests(CommonDataMixin, TestCase):
                 dispatch_invocation(str(invocation.pk))
         self.assertEqual(send.call_count, 1)
         self.assertEqual(send.call_args[0][-1], 'reserved-token')
-        self.assertEqual(send.call_args[0][-2], 1)
         self.assertEqual(Submission.objects.count(), 1)
 
     @override_settings(STORAGE_ENSURE_READY_ENABLED=True)
-    def test_restore_retry_still_uses_full_tests_and_priority_one(self):
+    def test_restore_retry_still_uses_full_tests_and_default_priority(self):
         from judge.tasks.storage import storage_retry_judge_submission
         invocation = self.run_sources()
         sub = invocation.items.first().submission
@@ -478,7 +482,7 @@ class InvocationTests(CommonDataMixin, TestCase):
                     'name': 'submission-received', 'submission-id': sub.pk}) as send:
             with self.captureOnCommitCallbacks(execute=True):
                 storage_retry_judge_submission(sub.pk)
-        self.assertEqual(send.call_args[0][0]['priority'], 1)
+        self.assertEqual(send.call_args[0][0]['priority'], 2)
         sub.refresh_from_db()
         self.assertFalse(sub.is_pretested)
         self.assertIsNone(sub.rejudged_date)

@@ -24,7 +24,7 @@ from judge.models.submission import Submission
 from judge.ratings import rate_contest
 from judge.utils.unicode import utf8bytes
 
-__all__ = ['Contest', 'ContestTag', 'ContestAnnouncement', 'ContestParticipation', 'ContestProblem',
+__all__ = ['Contest', 'ContestTag', 'ContestAnnouncement', 'ContestJudgingPriority', 'ContestParticipation', 'ContestProblem',
            'ContestSubmission', 'Rating', 'ContestPublicRankingLink']
 
 
@@ -610,6 +610,10 @@ class Contest(models.Model):
         )
         verbose_name = _('contest')
         verbose_name_plural = _('contests')
+
+
+class ContestJudgingPriority(models.Model):
+    contest = models.OneToOneField(Contest, on_delete=CASCADE, related_name='judging_priority')
 
 
 class ContestAnnouncement(models.Model):

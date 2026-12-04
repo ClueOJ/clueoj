@@ -3,7 +3,7 @@ from django.contrib import admin
 from django.core.exceptions import PermissionDenied
 from django.db import connection, transaction
 from django.db.models import Q, TextField
-from django.forms import ModelForm, ModelMultipleChoiceField
+from django.forms import BooleanField, ModelForm, ModelMultipleChoiceField
 from django.http import Http404, HttpResponseRedirect
 from django.shortcuts import get_object_or_404
 from django.urls import path, reverse, reverse_lazy
@@ -13,7 +13,8 @@ from django.utils.translation import gettext_lazy as _, ngettext
 from reversion.admin import VersionAdmin
 
 from django_ace import AceWidget
-from judge.models import Contest, ContestAnnouncement, ContestProblem, ContestSubmission, Profile, Rating, Submission
+from judge.models import Contest, ContestAnnouncement, ContestJudgingPriority, ContestProblem, ContestSubmission, \
+    Profile, Rating, Submission
 from judge.ratings import rate_contest
 from judge.utils.views import NoBatchDeleteMixin
 from judge.widgets import AdminHeavySelect2MultipleWidget, AdminHeavySelect2Widget, AdminMartorWidget, \
@@ -105,19 +106,23 @@ class ContestAnnouncementInline(admin.StackedInline):
 
 
 class ContestForm(ModelForm):
+    priority_judging = BooleanField(label=_('Priority judging'), required=False)
+
     def __init__(self, *args, **kwargs):
         super(ContestForm, self).__init__(*args, **kwargs)
         if 'max_pending_submissions' in self.fields:
             self.fields['max_pending_submissions'].widget.attrs['min'] = 1
+        if 'priority_judging' in self.fields:
+            self.initial['priority_judging'] = hasattr(self.instance, 'judging_priority')
         if 'rate_exclude' in self.fields:
             if self.instance and self.instance.id:
                 self.fields['rate_exclude'].queryset = \
                     Profile.objects.filter(contest_history__contest=self.instance).distinct()
             else:
                 self.fields['rate_exclude'].queryset = Profile.objects.none()
-        self.fields['banned_users'].widget.can_add_related = False
-        self.fields['view_contest_scoreboard'].widget.can_add_related = False
-        self.fields['banned_judges'].widget.can_add_related = False
+        for name in ('banned_users', 'view_contest_scoreboard', 'banned_judges'):
+            if name in self.fields:
+                self.fields[name].widget.can_add_related = False
 
     def clean(self):
         cleaned_data = super(ContestForm, self).clean()
@@ -148,7 +153,7 @@ class ContestAdmin(NoBatchDeleteMixin, VersionAdmin):
                                     'hide_problem_tags', 'hide_problem_authors', 'show_short_display',
                                     'run_pretests_only', 'has_hidden_subtasks', 'show_number_of_submission', 'offline_mode', 'locked_after', 'scoreboard_visibility',
                                     'ranking_access_code', 'scoreboard_cache_timeout', 'show_submission_list',
-                                    'points_precision', 'banned_judges', 'max_pending_submissions')}),
+                                    'points_precision', 'banned_judges', 'max_pending_submissions', 'priority_judging')}),
         (_('Scheduling'), {'fields': ('start_time', 'end_time', 'registration_start', 'registration_end',
                                       'time_limit')}),
         (_('Details'), {'fields': ('description', 'og_image', 'logo_override_image', 'tags', 'summary')}),
@@ -194,7 +199,7 @@ class ContestAdmin(NoBatchDeleteMixin, VersionAdmin):
     def get_readonly_fields(self, request, obj=None):
         readonly = []
         if not request.user.is_superuser:
-            readonly += ['max_pending_submissions']
+            readonly += ['max_pending_submissions', 'priority_judging']
         if not request.user.has_perm('judge.contest_rating'):
             readonly += ['is_rated', 'rate_all', 'rate_exclude']
         if not request.user.has_perm('judge.lock_contest'):
@@ -209,6 +214,10 @@ class ContestAdmin(NoBatchDeleteMixin, VersionAdmin):
             readonly += ['problem_label_script']
         return readonly
 
+    @admin.display(boolean=True, description=_('Priority judging'))
+    def priority_judging(self, obj):
+        return hasattr(obj, 'judging_priority')
+
     def save_model(self, request, obj, form, change):
         # `is_visible` will not appear in `cleaned_data` if user cannot edit it
         if form.cleaned_data.get('is_visible') and not request.user.has_perm('judge.change_contest_visibility'):
@@ -218,6 +227,11 @@ class ContestAdmin(NoBatchDeleteMixin, VersionAdmin):
                 raise PermissionDenied
 
         super().save_model(request, obj, form, change)
+        if request.user.is_superuser and 'priority_judging' in form.changed_data:
+            if form.cleaned_data['priority_judging']:
+                ContestJudgingPriority.objects.get_or_create(contest=obj)
+            else:
+                ContestJudgingPriority.objects.filter(contest=obj).delete()
         # We need this flag because `save_related` deals with the inlines, but does not know if we have already rescored
         self._rescored = False
         if form.changed_data and any(
@@ -353,12 +367,13 @@ class ContestAdmin(NoBatchDeleteMixin, VersionAdmin):
                 mode='lua', theme=request.profile.resolved_ace_theme,
             )
 
-        perms = ('edit_own_contest', 'edit_all_contest')
-        form.base_fields['curators'].queryset = Profile.objects.filter(
-            Q(user__is_superuser=True) |
-            Q(user__groups__permissions__codename__in=perms) |
-            Q(user__user_permissions__codename__in=perms),
-        ).distinct()
+        if 'curators' in form.base_fields:
+            perms = ('edit_own_contest', 'edit_all_contest')
+            form.base_fields['curators'].queryset = Profile.objects.filter(
+                Q(user__is_superuser=True) |
+                Q(user__groups__permissions__codename__in=perms) |
+                Q(user__user_permissions__codename__in=perms),
+            ).distinct()
         return form
 
 
