@@ -95,3 +95,63 @@ class JudgeListTestCase(unittest.TestCase):
         judge.submit.assert_called_once_with(42, 'problem', 'PY3', 'source')
         self.assertNotIn(42, judges.node_map)
         self.assertIs(judges.submission_map[42], judge)
+
+    def test_queue_dispatches_all_five_priorities_in_order(self):
+        judges = JudgeList()
+        judge = self.make_judge(working=True)
+        judges.judges.add(judge)
+        for priority in reversed(range(5)):
+            self.assertTrue(judges.check_priority(priority))
+            judges.judge(priority + 1, 'problem', 'PY3', 'source', None, priority)
+        for invalid in (-1, 5, True, 0.0, '0', None):
+            self.assertFalse(judges.check_priority(invalid))
+
+        judge.working = False
+        for _ in range(5):
+            judges.retry_queued()
+
+        self.assertEqual([call.args[0] for call in judge.submit.call_args_list], [1, 2, 3, 4, 5])
+
+    def test_new_submission_waits_behind_eligible_queued_priority_contest(self):
+        judges = JudgeList()
+        judge = self.make_judge(working=True)
+        judges.judges.add(judge)
+        judges.judge(42, 'priority', 'PY3', 'source', None, 0)
+        judge.working = False
+
+        def occupy_judge(*args):
+            judge.working = True
+
+        judge.submit.side_effect = occupy_judge
+        judges.judge(43, 'regular', 'PY3', 'source', None, 2)
+
+        judge.submit.assert_called_once_with(42, 'priority', 'PY3', 'source')
+        self.assertIn(43, judges.node_map)
+
+    def test_queued_priority_contest_can_wait_for_a_compatible_judge(self):
+        judges = JudgeList()
+        judge = self.make_judge(working=True)
+        judge.can_judge.side_effect = lambda problem, *args, **kwargs: problem == 'regular'
+        judges.judges.add(judge)
+        judges.judge(42, 'priority', 'PY3', 'source', None, 0)
+        judge.working = False
+
+        judges.judge(43, 'regular', 'PY3', 'source', None, 2)
+
+        judge.submit.assert_called_once_with(43, 'regular', 'PY3', 'source')
+        self.assertIn(42, judges.node_map)
+
+    def test_last_free_judge_is_reserved_for_live_work_and_priority_contests(self):
+        judges = JudgeList()
+        busy = self.make_judge(name='busy', working=True)
+        idle = self.make_judge(name='idle')
+        judges.judges.update((busy, idle))
+
+        judges.judge(42, 'single-rejudge', 'PY3', 'source', None, 3)
+        judges.judge(43, 'batch-rejudge', 'PY3', 'source', None, 4)
+        idle.submit.assert_not_called()
+
+        judges.judge(44, 'priority', 'PY3', 'source', None, 0)
+
+        idle.submit.assert_called_once_with(44, 'priority', 'PY3', 'source')
+        self.assertEqual(set(judges.node_map), {42, 43})

@@ -3,7 +3,7 @@ from collections import namedtuple
 from random import random
 from threading import RLock
 
-from judge.judge_priority import REJUDGE_PRIORITY
+from judge.judge_priority import PRIORITY_COUNT, REJUDGE_PRIORITY, SELECTED_CONTEST_PRIORITY
 
 try:
     from llist import dllist
@@ -24,7 +24,7 @@ class DeferredSubmission(Exception):
 
 
 class JudgeList(object):
-    priorities = 4
+    priorities = PRIORITY_COUNT
 
     def __init__(self):
         self.queue = dllist()
@@ -44,12 +44,14 @@ class JudgeList(object):
         self.judges.discard(judge)
         judge.disconnect(force=True)
 
-    def _handle_free_judge(self, judge):
+    def _handle_free_judge(self, judge, max_priority=None):
         with self.lock:
             node = self.queue.first
             priority = 0
             while node:
                 if isinstance(node.value, PriorityMarker):
+                    if node.value.priority == max_priority:
+                        return
                     priority = node.value.priority + 1
                 elif priority >= REJUDGE_PRIORITY and self.count_not_disabled() > 1 and sum(
                         not judge.working and not judge.is_disabled for judge in self.judges) <= 1:
@@ -72,13 +74,13 @@ class JudgeList(object):
                             self.dispatch_ids.pop(id, None)
                             self.queue.remove(node)
                             del self.node_map[id]
-                            return self._handle_free_judge(judge)
+                            return self._handle_free_judge(judge, max_priority)
                         except Exception:
                             logger.exception('Failed to dispatch %d (%s, %s) to %s', id, problem, language, judge.name)
                             self._remove_failed_judge(judge, id)
                             for candidate in list(self.judges):
                                 if not candidate.working:
-                                    self._handle_free_judge(candidate)
+                                    self._handle_free_judge(candidate, max_priority)
                             return
                         logger.info('Dispatched queued submission %d: %s', id, judge.name)
                         self.queue.remove(node)
@@ -194,7 +196,7 @@ class JudgeList(object):
                 self.abort(submission_id)
 
     def check_priority(self, priority):
-        return 0 <= priority < self.priorities
+        return type(priority) is int and 0 <= priority < self.priorities
 
     def judge(self, id, problem, language, source, judge_id, priority, banned_judges=[], dispatch_id=None):
         with self.lock:
@@ -225,12 +227,18 @@ class JudgeList(object):
             else:
                 logger.info('Free judges: %d', len(available))
 
-            if len(candidates) > 1 and len(available) == 1 and priority >= REJUDGE_PRIORITY:
-                available = []
-
-            if available:
+            while available:
                 # Schedule the submission on the judge reporting least load.
                 judge = min(available, key=lambda judge: (judge.load, random()))
+                if not isinstance(self.queue.first.value, PriorityMarker):
+                    # Give queued priority contests first use of this judge if their tests are ready.
+                    self._handle_free_judge(judge, max_priority=SELECTED_CONTEST_PRIORITY)
+                    available = [candidate for candidate in available
+                                 if candidate in self.judges and not candidate.working]
+                    if judge not in available:
+                        continue
+                if len(candidates) > 1 and len(available) == 1 and priority >= REJUDGE_PRIORITY:
+                    break
                 logger.info('Dispatched submission %d to: %s', id, judge.name)
                 self.submission_map[id] = judge
                 judge._retry_request = (id, problem, language, source, judge_id, priority, banned_judges)
@@ -252,9 +260,10 @@ class JudgeList(object):
                     logger.exception('Failed to dispatch %d (%s, %s) to %s', id, problem, language, judge.name)
                     self._remove_failed_judge(judge, id)
                     return self.judge(id, problem, language, source, judge_id, priority, banned_judges, dispatch_id)
-            else:
-                self.node_map[id] = self.queue.insert(
-                    (id, problem, language, source, judge_id, banned_judges),
-                    self.priority[priority],
-                )
-                logger.info('Queued submission: %d', id)
+                return
+
+            self.node_map[id] = self.queue.insert(
+                (id, problem, language, source, judge_id, banned_judges),
+                self.priority[priority],
+            )
+            logger.info('Queued submission: %d', id)

@@ -10085,3 +10085,9 @@ msgstr "Bạn còn %(remaining)s/%(limit)s lượt gửi hôm nay (giờ Việt 
 
 msgid "You have reached the daily organization notification limit."
 msgstr "Bạn đã hết lượt gửi thông báo cho tổ chức hôm nay."
+
+msgid "Priority"
+msgstr "Ưu tiên"
+
+msgid "Priority judging"
+msgstr "Ưu tiên chấm"

@@ -7,10 +7,12 @@ import uuid
 
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Exists, OuterRef
 from django.utils import timezone
 
 from judge import event_poster as event
-from judge.judge_priority import BATCH_REJUDGE_PRIORITY, CONTEST_SUBMISSION_PRIORITY, DEFAULT_PRIORITY, REJUDGE_PRIORITY
+from judge.judge_priority import BATCH_REJUDGE_PRIORITY, CONTEST_SUBMISSION_PRIORITY, DEFAULT_PRIORITY, REJUDGE_PRIORITY, \
+    SELECTED_CONTEST_PRIORITY
 
 logger = logging.getLogger('judge.judgeapi')
 size_pack = struct.Struct('!I')
@@ -94,22 +96,17 @@ def _queue_submission(submission, problem, rejudge, batch_rejudge, judge_id, sto
     updates = {'time': None, 'memory': None, 'points': None, 'result': None, 'case_points': 0, 'case_total': 0,
                'error': None, 'rejudged_date': timezone.now() if rejudge or batch_rejudge else None,
                'status': 'P' if storage_claimed else 'QU', 'batch_scoring': None}
-    try:
-        # This is set proactively; it might get unset in judgecallback's on_grading_begin if the problem doesn't
-        # actually have pretests stored on the judge.
-        updates['is_pretested'] = all(ContestSubmission.objects.filter(submission=submission)
-                                      .values_list('problem__contest__run_pretests_only', 'problem__is_pretested')[0])
-    except IndexError:
-        priority = DEFAULT_PRIORITY
-    else:
-        priority = CONTEST_SUBMISSION_PRIORITY
+    # Grading begin can clear this if the judge has no pretests for the problem.
+    pretests = (ContestSubmission.objects.filter(submission=submission)
+                .values_list('problem__contest__run_pretests_only', 'problem__is_pretested').first())
+    if pretests is not None:
+        updates['is_pretested'] = all(pretests)
 
     from judge.models import ProblemInvocationItem
     is_invocation = ProblemInvocationItem.objects.filter(submission_id=submission.pk).exists()
     if is_invocation:
         if problem.is_mirror or problem.has_external_problem:
             raise ValidationError('Invocation submissions require an internal root problem.')
-        priority = DEFAULT_PRIORITY
         force_full = True
 
     if problem.subtask_submissions_paused and not (
@@ -153,17 +150,24 @@ def _queue_submission(submission, problem, rejudge, batch_rejudge, judge_id, sto
     # full-test policy. The committed QU/P row also makes enable/disable drain
     # this request even if it starts before the network handoff completes.
     transaction.on_commit(lambda: result.append(
-        _send_submission(submission, rejudge, batch_rejudge, judge_id, priority, updates['batch_scoring']['dispatch_id'])))
+        _send_submission(submission, rejudge, batch_rejudge, judge_id, updates['batch_scoring']['dispatch_id'])))
     return True
 
 
-def _send_submission(submission, rejudge, batch_rejudge, judge_id, priority, dispatch_id=None):
-    from .models import Submission
+def _send_submission(submission, rejudge, batch_rejudge, judge_id, dispatch_id=None):
+    from .models import ContestJudgingPriority, Submission
 
     pending = Submission.objects.filter(pk=submission.pk, status__in=Submission.IN_PROGRESS_GRADING_STATUS)
     if dispatch_id:
         pending = pending.filter(batch_scoring__dispatch_id=dispatch_id)
-    run = pending.select_related('problem__mirror_of', 'language', 'user', 'source').first()
+    now = timezone.now()
+    running_priority_contests = ContestJudgingPriority.objects.filter(
+        contest_id=OuterRef('contest__participation__contest_id'),
+        contest__start_time__lte=now,
+        contest__end_time__gt=now,
+    )
+    run = (pending.select_related('problem__mirror_of', 'language', 'user', 'source', 'contest__participation')
+           .annotate(is_running_priority_contest=Exists(running_priority_contests)).first())
     if run is None:
         return False
     dispatch_id = (run.batch_scoring or {}).get('dispatch_id')
@@ -174,11 +178,9 @@ def _send_submission(submission, rejudge, batch_rejudge, judge_id, priority, dis
         return schedule_external_submission(submission, rejudge=rejudge, batch_rejudge=batch_rejudge)
 
     banned_judges = []
-    if hasattr(submission, 'contest'):
-        # This is not an actual contest, this is a ContestSubmission
-        contest = submission.contest
-        # ContestParticipation
-        participation = contest.participation
+    contest_submission = getattr(submission, 'contest', None)
+    if contest_submission is not None:
+        participation = contest_submission.participation
         if participation.live or participation.spectate:
             banned_judges = list(participation.contest.banned_judges.values_list('name', flat=True))
 
@@ -190,10 +192,16 @@ def _send_submission(submission, rejudge, batch_rejudge, judge_id, priority, dis
 
     if hasattr(submission, 'invocation_item'):
         priority = DEFAULT_PRIORITY
+    elif submission.is_running_priority_contest:
+        priority = SELECTED_CONTEST_PRIORITY
     elif batch_rejudge:
         priority = BATCH_REJUDGE_PRIORITY
     elif rejudge:
         priority = REJUDGE_PRIORITY
+    elif contest_submission is not None:
+        priority = CONTEST_SUBMISSION_PRIORITY
+    else:
+        priority = DEFAULT_PRIORITY
 
     try:
         response = judge_request({

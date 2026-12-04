@@ -39,8 +39,8 @@ from judge.comments import CommentedDetailView
 from judge.contest_format import ICPCContestFormat
 from judge.forms import ContestAnnouncementForm, ContestCloneForm, ContestDownloadDataForm, ContestForm, \
     ProposeContestProblemFormSet
-from judge.models import Contest, ContestAnnouncement, ContestMoss, ContestParticipation, ContestProblem, \
-    ContestPublicRankingLink, ContestTag, Organization, Problem, ProblemClarification, Profile, Submission
+from judge.models import Contest, ContestAnnouncement, ContestJudgingPriority, ContestMoss, ContestParticipation, \
+    ContestProblem, ContestPublicRankingLink, ContestTag, Organization, Problem, ProblemClarification, Profile, Submission
 from judge.tasks import on_new_contest, prepare_contest_data, run_moss
 from judge.utils.celery import redirect_to_task_status, task_status_by_id, task_status_url_by_id
 from judge.utils.cms import parse_csv_ranking
@@ -151,6 +151,8 @@ class ContestList(QueryStringSortMixin, DiggPaginatorMixin, TitleMixin, ContestL
         context['current_contests'] = present
         context['future_contests'] = future
         context['finished_contests'] = finished
+        if self.request.user.is_superuser:
+            context['priority_contest_ids'] = set(ContestJudgingPriority.objects.values_list('contest_id', flat=True))
         context['now'] = self._now
         context['first_page_href'] = '.'
         context['page_suffix'] = '#past-contests'
