@@ -1,0 +1,21 @@
+<section class="exam-navigation" role="navigation" aria-labelledby="exam-navigation-title">
+    <h3 id="exam-navigation-title">{{ _('Bài trong đề') }}</h3>
+    {% for exam in exam_navigation %}
+        <section class="exam-navigation-exam" aria-labelledby="exam-navigation-exam-{{ loop.index }}">
+            <h4 id="exam-navigation-exam-{{ loop.index }}"><a href="{{ exam.url }}">{{ exam.name }}</a></h4>
+            {% for day, problems in exam.days %}
+                {% if day is not none %}
+                    <h5>{{ _('Ngày %(day)s', day=day) }}</h5>
+                {% endif %}
+                <ol class="exam-navigation-problems">
+                    {% for entry in problems %}
+                        {% set label = _('Bài %(number)s', number=entry.number) ~ ' · ' ~ entry.name ~ ' · ' ~ _('%(points)s điểm', points=entry.points|floatformat(-3)) %}
+                        <li value="{{ entry.number }}">
+                            <a href="{{ entry.url }}" aria-label="{{ label }}" title="{{ label }}"{% if entry.current %} aria-current="page"{% endif %}>{{ entry.number }}</a>
+                        </li>
+                    {% endfor %}
+                </ol>
+            {% endfor %}
+        </section>
+    {% endfor %}
+</section>

@@ -1,6 +1,7 @@
 import json
 import tempfile
 from copy import deepcopy
+from datetime import date
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -93,7 +94,7 @@ class MilestoneTests(TestCase):
         setting.enable()
         self.addCleanup(setting.disable)
         self.exam = ExamTag.objects.create(slug='milestones', name='Milestones', milestone_score_context='Thang 40',
-                                           milestone_source_note='PRIVATE-SOURCE-SECRET')
+                                           milestone_source_note='PRIVATE-SOURCE-SECRET', exam_date=date(2026, 4, 10))
         self.milestone = ExamScoreMilestone.objects.create(exam_tag=self.exam, label='Top 32', score='27.1250',
                                                           compare_with_practice_score=True)
         self.factory = RequestFactory()

@@ -32,7 +32,8 @@ class ExamHostLocationTests(TestCase):
         ExamProvince.objects.create(name='Hà Nội', sort_order=7, is_active=False)
         self.host = ExamHostLocation.objects.create(name='Bắc Ninh', sort_order=2)
         self.inactive_host = ExamHostLocation.objects.create(name='Inactive host', is_active=False)
-        self.exam = ExamTag.objects.create(slug='host-test', name='DHBB test', year=2026, province='Toàn quốc')
+        self.exam = ExamTag.objects.create(slug='host-test', name='DHBB test', year=2026, exam_date='2026-04-10',
+                                           province='Toàn quốc')
 
     def test_migration_copies_all_options_without_assigning_exams_or_removing_scopes(self):
         migration = importlib.import_module('judge.migrations.0246_exam_host_locations')

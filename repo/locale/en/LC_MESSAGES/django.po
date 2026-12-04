@@ -7463,3 +7463,18 @@ msgstr "No exams match these filters."
 
 msgid "← Quay lại danh sách đề thi"
 msgstr "← Back to exam results"
+
+msgid "Bài trong đề"
+msgstr "Problems in this exam"
+
+#, python-format
+msgid "Ngày %(day)s"
+msgstr "Day %(day)s"
+
+#, python-format
+msgid "Bài %(number)s"
+msgstr "Problem %(number)s"
+
+#, python-format
+msgid "%(points)s điểm"
+msgstr "%(points)s points"

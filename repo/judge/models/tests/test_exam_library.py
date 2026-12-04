@@ -1,3 +1,4 @@
+from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from urllib.parse import urlencode
@@ -8,9 +9,11 @@ from django.urls import reverse
 from django.utils.html import escape
 from lxml import html
 
-from judge.models import ExamCategory, ExamTag, ExamUserProgress, Profile, SiteContentSettings
-from judge.models.tests.util import create_user
-from judge.utils.exams import build_exam_snapshots
+from judge.models import ExamCategory, ExamTag, ExamTagProblemPoint, ExamUserProgress, Profile, SiteContentSettings
+from judge.models.tests.util import create_contest, create_contest_participation, create_contest_problem, create_problem, \
+    create_user
+from judge.utils.exam_offline import start_attempt
+from judge.utils.exams import build_exam_snapshots, exam_detail_path
 from judge.views.exams import ExamsListView
 
 
@@ -33,9 +36,9 @@ class ExamLibraryTests(TestCase):
                                exam_date='2025-01-01')
         ExamTag.objects.create(slug='test-2026', name='Test 2026', category=school, year=2026,
                                exam_date='2026-01-01')
-        ExamTag.objects.create(slug='test-no-year', name='Test with no year', category=school)
+        ExamTag.objects.create(slug='test-no-year', name='Test with no year', category=school, exam_date='2024-01-01')
         ExamTag.objects.create(slug='test-private', name='Private test', category=school, year=2010, is_public=False)
-        ExamTag.objects.create(slug='test-uncategorized', name='Uncategorized test')
+        ExamTag.objects.create(slug='test-uncategorized', name='Uncategorized test', exam_date='2024-01-01')
         build_exam_snapshots()
 
     def test_home_shows_cards_counted_from_public_exams(self):
@@ -46,6 +49,127 @@ class ExamLibraryTests(TestCase):
             'name': 'HSG THCS', 'href': '/exams-list/?exam_category=HSG+THCS', 'selected': False,
             'count': 3, 'first_year': 2025, 'last_year': 2026,
         }])
+
+    def test_undated_public_exam_is_accessible_only_by_direct_url(self):
+        category = ExamCategory.objects.get(name='HSG THCS')
+        exam = ExamTag.objects.create(slug='archive-example', name='Archived exam', category=category, year=2024,
+                                      expected_count=1)
+        problem = create_problem(code='archive_example_problem', is_public=True)
+        ExamTagProblemPoint.objects.create(exam_tag=exam, problem=problem, points=10)
+        build_exam_snapshots()
+
+        home = self.client.get(self.list_path)
+        self.assertEqual(home.context['category_cards'][0]['count'], 3)
+        listing = self.client.get(self.list_path, {'keyword': 'Archived exam'})
+        self.assertEqual(listing.context['result_count'], 0)
+        self.assertEqual(listing.context['summary']['total'], 4)
+        self.assertNotContains(self.client.get(self.list_path, {'view': 'list'}), '/exams/archive-example/')
+        api_list = self.client.get(reverse('api_exams_list')).json()
+        self.assertNotIn(exam.slug, [item['slug'] for item in api_list['items']])
+        self.assertEqual(api_list['summary'], {'total': 4, 'complete': 0, 'updating': 0, 'missing': 4})
+
+        detail_path = reverse('exam_detail', args=[exam.slug])
+        Path(exam_detail_path(exam.slug)).unlink()
+        detail_page = self.client.get(detail_path)
+        self.assertContains(detail_page, 'Archived exam')
+        self.assertContains(detail_page, reverse('problem_detail', args=[problem.code]))
+        detail_api = self.client.get(reverse('api_exam_detail', args=[exam.slug]))
+        self.assertEqual([row['code'] for row in detail_api.json()['problems']], [problem.code])
+        self.assertEqual(self.client.get(reverse('exam_detail', args=['test-private'])).status_code, 404)
+
+        exam.exam_date = '2024-02-01'
+        exam.save(update_fields=['exam_date'])
+        build_exam_snapshots()
+        self.assertContains(self.client.get(self.list_path, {'keyword': 'Archived exam'}), detail_path)
+
+    def test_exam_navigation_lists_each_exam_with_its_own_problems(self):
+        exam = ExamTag.objects.get(slug='test-2026')
+        exam.day_count = 2
+        exam.save(update_fields=['day_count'])
+        other_exam = ExamTag.objects.get(slug='test-2025')
+        first = create_problem(code='exam_nav_z_first', is_public=True)
+        second = create_problem(code='exam_nav_a_second', is_public=True)
+        other_first = create_problem(code='exam_nav_other_first', is_public=True)
+        hidden = create_problem(code='exam_nav_hidden', is_public=False)
+        org_only = create_problem(code='exam_nav_org', is_public=True, is_organization_private=True)
+        ExamTagProblemPoint.objects.create(exam_tag=exam, problem=first, day_number=1, sort_order=1, points=7)
+        ExamTagProblemPoint.objects.create(exam_tag=exam, problem=second, day_number=2, sort_order=2, points=6)
+        ExamTagProblemPoint.objects.create(exam_tag=exam, problem=hidden, sort_order=0)
+        ExamTagProblemPoint.objects.create(exam_tag=exam, problem=org_only, sort_order=0)
+        ExamTagProblemPoint.objects.create(exam_tag=other_exam, problem=other_first, sort_order=1, points=5)
+        ExamTagProblemPoint.objects.create(exam_tag=other_exam, problem=first, sort_order=2, points=10)
+        build_exam_snapshots()
+
+        exam_url = reverse('exam_detail', args=[exam.slug])
+        other_exam_url = reverse('exam_detail', args=[other_exam.slug])
+        first_url = reverse('problem_detail', args=[first.code])
+        second_url = reverse('problem_detail', args=[second.code])
+        other_first_url = reverse('problem_detail', args=[other_first.code])
+        self.assertContains(self.client.get(exam_url), f'href="{first_url}"')
+        first_page = self.client.get(first_url)
+        self.assertEqual(first_page.status_code, 200)
+        nav = html.fromstring(first_page.content).xpath('//*[@aria-labelledby="exam-navigation-title"]')[0]
+        self.assertEqual(nav.xpath('./section/h4/a/@href'), [exam_url, other_exam_url])
+        self.assertEqual([group.xpath('.//ol//a/@href') for group in nav.xpath('./section')], [
+            [first_url, second_url], [other_first_url, first_url],
+        ])
+        current = nav.xpath('.//ol//a[@aria-current="page"]')
+        self.assertEqual([(link.get('href'), link.text) for link in current], [(first_url, '1'), (first_url, '2')])
+        self.assertEqual([day for day, _ in first_page.context['exam_navigation'][0]['days']], [1, 2])
+
+        second_page = self.client.get(second_url)
+        nav = html.fromstring(second_page.content).xpath('//*[@aria-labelledby="exam-navigation-title"]')[0]
+        self.assertEqual(nav.xpath('./section/h4/a/@href'), [exam_url])
+        self.assertEqual(nav.xpath('.//ol//a[@aria-current="page"]/@href'), [second_url])
+
+    def test_exam_navigation_displays_at_most_three_public_dated_exams(self):
+        problem = create_problem(code='exam_nav_shared', is_public=True)
+        archived = ExamTag.objects.create(slug='archived-navigation', name='Archived navigation')
+        private = ExamTag.objects.get(slug='test-private')
+        ExamTag.objects.filter(pk=private.pk).update(exam_date='2030-01-01')
+        public_slugs = ['test-2026', 'test-2025', 'test-no-year', 'test-uncategorized']
+        for exam in [archived, private, *ExamTag.objects.filter(slug__in=public_slugs)]:
+            ExamTagProblemPoint.objects.create(exam_tag=exam, problem=problem)
+        build_exam_snapshots()
+
+        problem_url = reverse('problem_detail', args=[problem.code])
+        archived_url = reverse('exam_detail', args=[archived.slug])
+        self.assertContains(self.client.get(archived_url), f'href="{problem_url}"')
+        exam_urls = [reverse('exam_detail', args=[slug]) for slug in public_slugs]
+        for query in ({}, {'exam': 'test-uncategorized'}):
+            with self.subTest(query=query):
+                page = self.client.get(problem_url, query)
+                nav = html.fromstring(page.content).xpath('//*[@aria-labelledby="exam-navigation-title"]')[0]
+                self.assertEqual(nav.xpath('./section/h4/a/@href'), exam_urls[:3])
+                self.assertEqual(nav.xpath('.//ol//a/@href'), [problem_url] * 3)
+
+        ExamTag.objects.filter(slug='test-2025').update(exam_date=None)
+        self.assertEqual([exam['url'] for exam in self.client.get(problem_url).context['exam_navigation']],
+                         [exam_urls[0], *exam_urls[2:]])
+        ExamTag.objects.filter(slug__in=public_slugs).update(exam_date=None)
+        self.assertNotContains(self.client.get(problem_url), 'id="exam-navigation-title"')
+
+    def test_exam_navigation_is_hidden_during_a_contest_or_offline_attempt(self):
+        exam = ExamTag.objects.get(slug='test-2026')
+        exam.virtual_offline_enabled = True
+        exam.duration_minutes = 30
+        exam.save(update_fields=['virtual_offline_enabled', 'duration_minutes'])
+        problem = create_problem(code='exam_nav_during_exam', is_public=True)
+        ExamTagProblemPoint.objects.create(exam_tag=exam, problem=problem, points=10)
+        user = create_user('exam-navigation-user')
+        self.client.force_login(user)
+        problem_url = reverse('problem_detail', args=[problem.code])
+        self.assertContains(self.client.get(problem_url), 'id="exam-navigation-title"')
+
+        contest = create_contest(key='exam-navigation-contest', is_visible=True)
+        create_contest_problem(contest=contest, problem=problem)
+        participation = create_contest_participation(contest=contest, user=user.profile)
+        Profile.objects.filter(pk=user.profile.pk).update(current_contest=participation)
+        self.assertNotContains(self.client.get(problem_url), 'id="exam-navigation-title"')
+
+        Profile.objects.filter(pk=user.profile.pk).update(current_contest=None)
+        start_attempt(user.profile.pk, exam.pk)
+        self.assertNotContains(self.client.get(problem_url), 'id="exam-navigation-title"')
 
     def test_site_content_changes_are_visible_on_the_homepage_and_both_exam_library_views(self):
         original_url = SiteContentSettings.objects.get().exam_contribution_url

@@ -70,6 +70,7 @@ class ExamsListHideCompletedFilterTestCase(SimpleTestCase):
             self.active_exam['id']: SimpleNamespace(earned_points=4, total_points=10, percent=40),
         }
         with patch('judge.views.exams._normalize_payload', return_value=payload), \
+             patch('judge.views.exams.SiteContentSettings.objects.values_list'), \
              patch.object(ExamsListView, '_progress_by_exam', return_value=progress_by_exam), \
              patch.object(ExamsListView, '_category_cards', return_value=[]), \
              patch.object(ExamsListView, '_province_choices', return_value=[('', 'Tất cả')]), \
