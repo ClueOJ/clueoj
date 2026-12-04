@@ -26,7 +26,6 @@ from judge.models import BlogPost, Contest, ContestAnnouncement, ContestProblem,
     ExamCategory, ExamHostLocation, ExamProvince, ExamTag, Organization, Problem, Profile, Solution, Submission, \
     WebAuthnCredential
 from judge.utils.organization import get_organization_code_prefix, has_organization_code_prefix
-from judge.utils.subscription import newsletter_id
 from judge.widgets import HeavyPreviewPageDownWidget, HeavySelect2MultipleWidget, HeavySelect2Widget, MartorWidget, \
     Select2MultipleWidget, Select2Widget
 from judge.widgets.statement import StatementFileInput
@@ -54,8 +53,6 @@ two_factor_validators_by_length = {
 
 
 class ProfileForm(ModelForm):
-    if newsletter_id is not None:
-        newsletter = forms.BooleanField(label=_('Subscribe to contest updates'), initial=False, required=False)
     test_site = forms.BooleanField(label=_('Enable experimental features'), initial=False, required=False)
 
     class Meta:
