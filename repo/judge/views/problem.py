@@ -202,6 +202,40 @@ class ProblemDetail(ProblemMixin, SolvedProblemMixin, CommentedDetailView):
     def get_comment_page(self):
         return 'p:%s' % self.object.code
 
+    def get_exam_navigation(self):
+        problem = self.object
+        if (self.in_contest or getattr(self.request, 'offline_attempt', None) or
+                not problem.is_public or problem.is_organization_private):
+            return []
+
+        public_problem_points = (
+            ExamTagProblemPoint.objects
+            .filter(problem__is_public=True, problem__is_organization_private=False)
+            .select_related('problem')
+            .only('exam_tag_id', 'day_number', 'points', 'problem__code', 'problem__name')
+        )
+        exams = (
+            ExamTag.objects.filter(is_public=True, exam_date__isnull=False, problem_points__problem_id=problem.pk)
+            .order_by('-exam_date', 'name', 'slug')
+            .only('slug', 'name', 'day_count')
+            .prefetch_related(Prefetch('problem_points', queryset=public_problem_points, to_attr='public_problem_points'))
+        )[:3]
+
+        navigation = []
+        for exam in exams:
+            days = {}
+            for number, row in enumerate(exam.public_problem_points, 1):
+                day = row.day_number if exam.day_count else None
+                days.setdefault(day, []).append({
+                    'number': number, 'name': row.problem.name, 'points': row.points,
+                    'url': reverse('problem_detail', args=(row.problem.code,)),
+                    'current': row.problem_id == problem.pk,
+                })
+            navigation.append({
+                'name': exam.name, 'url': reverse('exam_detail', args=(exam.slug,)), 'days': sorted(days.items()),
+            })
+        return navigation
+
     def get_context_data(self, **kwargs):
         context = super(ProblemDetail, self).get_context_data(**kwargs)
         user = self.request.user
@@ -210,6 +244,7 @@ class ProblemDetail(ProblemMixin, SolvedProblemMixin, CommentedDetailView):
         context['has_submissions'] = authed and Submission.visible.filter(user=user.profile,
                                                                           problem=self.object).exists()
         context['contest_problem'] = contest_problem
+        context['exam_navigation'] = self.get_exam_navigation()
         context['cumulative_score'] = None
         if authed and not contest_problem and self.object.subtask_score_state == 'ON':
             from judge.utils.subtask_scoring import cumulative_breakdown

@@ -77,6 +77,53 @@
         padding-top: 0.5em;
     }
 
+    .exam-navigation {
+        margin-top: 1em;
+    }
+
+    .exam-navigation h3,
+    .exam-navigation h4,
+    .exam-navigation h5 {
+        margin: 0.65em 0 0.35em;
+        font-size: 1em;
+    }
+
+    .exam-navigation-exam + .exam-navigation-exam {
+        margin-top: 0.75em;
+        border-top: 1px solid rgba(128, 128, 128, 0.33);
+    }
+
+    .exam-navigation a {
+        overflow-wrap: anywhere;
+    }
+
+    .exam-navigation-problems {
+        margin: 0.5em 0 0;
+        padding: 0;
+        list-style: none;
+        display: grid;
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+        gap: 0.3em;
+    }
+
+    .exam-navigation-problems a {
+        display: grid;
+        place-items: center;
+        min-height: 2.35em;
+        border: 1px solid rgba(128, 128, 128, 0.4);
+        border-radius: 4px;
+    }
+
+    .exam-navigation-problems a:hover,
+    .exam-navigation-problems a[aria-current="page"] {
+        background-color: rgba(57, 163, 212, 0.14);
+    }
+
+    .exam-navigation-problems a[aria-current="page"] {
+        font-weight: 700;
+        border-color: currentColor;
+    }
+
     .problem-difficulty-info {
         display: inline-block;
         position: relative;
@@ -412,6 +459,10 @@ contest.can_see_full_submission_list(request.user)) %}
     <i class="fa fa-pencil-square-o fa-fw"></i><span class="pi-name">{{ _('Problem source:') }}</span>
     <div class="pi-value authors-value">{{ problem.source }}</div>
 </div>
+{% endif %}
+
+{% if exam_navigation %}
+    {% include "problem/exam-navigation.html" %}
 {% endif %}
 
 {% if not contest_problem or not contest_problem.contest.hide_problem_tags %}

@@ -11,7 +11,7 @@ from django.utils import timezone
 from judge.models import ExamScoreMilestone, ExamTag, ExamTagProblemPoint
 from judge.utils.score_milestones import serialize_score_reference
 
-SNAPSHOT_SCHEMA_VERSION = 3
+SNAPSHOT_SCHEMA_VERSION = 4
 
 
 def exams_snapshot_root():
@@ -117,8 +117,6 @@ def _build_exam_snapshots():
         total_points = round(sum(item.points or 0 for item in problem_points), 3)
         status = _status_from_counts(available_count, expected_count)
         progress_text = _progress_text(available_count, expected_count)
-        summary['total'] += 1
-        summary[status] += 1
 
         item = {
             'id': exam.id,
@@ -142,7 +140,11 @@ def _build_exam_snapshots():
             'progress_text': progress_text,
             'detail_url': f'/exams/{exam.slug}/',
         }
-        items.append(item)
+        # Undated exams are archived and still have a public detail page.
+        if exam.exam_date is not None:
+            items.append(item)
+            summary['total'] += 1
+            summary[status] += 1
         detail_entries[exam.slug] = {
             **item,
             'schema_version': SNAPSHOT_SCHEMA_VERSION,
@@ -212,9 +214,10 @@ def load_current_exam_snapshot(slug=None):
         if data is not None and data.get('schema_version') == SNAPSHOT_SCHEMA_VERSION:
             return data
         index = load_exam_index_snapshot()
+        # An archived public exam can be absent from the index but still need its detail rebuilt.
         if (slug is not None and data is None and index is not None
                 and index.get('schema_version') == SNAPSHOT_SCHEMA_VERSION
-                and not any(item['slug'] == slug for item in index['items'])):
+                and not ExamTag.objects.filter(slug=slug, is_public=True).exists()):
             return None
         _build_exam_snapshots()
         return load()
