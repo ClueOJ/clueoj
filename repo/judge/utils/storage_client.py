@@ -696,24 +696,47 @@ def reconcile_catalog(problems=None):
     """POST /api/v1/catalog/problems:reconcile — trigger full catalog reconciliation."""
     if not _token():
         return None
-    try:
+    def send(path, payload):
         request_id = str(uuid.uuid4())
-        payload = {
-            'schema_version': _expected_schema_version(),
-            'observed_at': timezone.now().isoformat(),
-        }
-        if problems is not None:
-            payload['problems'] = [problem_catalog_payload(problem) for problem in problems]
-        resp = requests.post(
-            f'{_base_url()}/catalog/problems:reconcile',
+        response = requests.post(
+            f'{_base_url()}/catalog/{path}',
             headers={**_json_headers(request_id=request_id), 'Idempotency-Key': request_id},
             json=payload,
             timeout=_timeout(reconcile=True),
         )
-        resp.raise_for_status()
-        data = resp.json()
-        _validate_schema(data)
-        return data
+        response.raise_for_status()
+        return response.json()
+
+    try:
+        started_at = timezone.now().isoformat()
+        rows = [problem_catalog_payload(problem) for problem in problems or ()]
+        # Roots must exist before a mirror referencing them crosses a page boundary.
+        by_id = {row['external_id']: row for row in rows}
+        ordered = []
+        emitted = set()
+        def emit(row, visiting):
+            key = row['external_id']
+            if key in emitted:
+                return
+            if key in visiting:
+                raise StorageClientError('Cycle in catalog mirror relationships')
+            parent = by_id.get(row['mirror_of_external_id'])
+            if parent:
+                emit(parent, visiting | {key})
+            ordered.append(row)
+            emitted.add(key)
+
+        for row in rows:
+            emit(row, set())
+        scheduled = 0
+        for start in range(0, len(ordered), 250):
+            result = send('reconcile/page', {'problems': ordered[start:start + 250]})
+            scheduled += result['scheduled_backups']
+        result = send('reconcile/complete', {
+            'external_ids': list(by_id), 'started_at': started_at,
+        })
+        return {'discovered': len(rows), 'present': len(rows), 'missing': result['missing'],
+                'orphan': 0, 'mirror': 0, 'scheduled_backups': scheduled}
     except Exception:
         logger.warning('Failed to trigger catalog reconcile: ', exc_info=True)
         return None
