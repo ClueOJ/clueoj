@@ -373,6 +373,32 @@ def request_download_url(problem_external_id, ttl_seconds=180, path=None):
         return None
 
 
+def request_download_urls(problem_external_id, paths, ttl_seconds=300):
+    paths = list(dict.fromkeys(paths))
+    if not paths:
+        return {}
+    if not _token():
+        return None
+    try:
+        response = requests.post(
+            f'{_base_url()}/downloads/batch',
+            headers=_json_headers(request_id=str(uuid.uuid4())),
+            json={'problem_external_id': str(problem_external_id), 'paths': paths, 'ttl_seconds': ttl_seconds},
+            timeout=_timeout(),
+        )
+        response.raise_for_status()
+        urls = response.json()
+        if not isinstance(urls, dict) or set(urls) != set(paths):
+            raise StorageClientError('Incomplete batch download response')
+        for entry in urls.values():
+            if not isinstance(entry, dict) or not entry.get('url'):
+                raise StorageClientError('Invalid batch download entry')
+        return urls
+    except (requests.RequestException, ValueError, StorageClientError):
+        logger.warning('Failed to issue batch download for problem %s', problem_external_id)
+        return None
+
+
 def get_active_jobs(job_types=('restore', 'evict', 'scan', 'snapshot'), limit=200):
     """GET /api/v1/jobs?state=pending|running — live queue of storage jobs.
 
