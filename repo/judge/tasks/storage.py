@@ -105,7 +105,7 @@ def storage_sync_catalog(self):
             if not has_more or not next_cursor:
                 break
         else:
-            raise StorageSyncMalformedChange('storage sync page limit exceeded')
+            logger.info('storage_sync_catalog: page budget reached, continuing next run')
         logger.info('storage_sync_catalog: processed %d changes', total_processed)
         _rebuild_organization_usage()
         _prune_usage_samples()
