@@ -82,8 +82,13 @@ def _minted_service_token(secret):
         return token
 
 
-def _timeout():
-    return getattr(settings, 'STORAGE_SERVICE_TIMEOUT', 10)
+def _timeout(*, reconcile=False):
+    configured = float(getattr(settings, 'STORAGE_SERVICE_TIMEOUT', 10))
+    if reconcile:
+        read_timeout = float(getattr(settings, 'STORAGE_RECONCILE_TIMEOUT', configured))
+    else:
+        read_timeout = float(getattr(settings, 'STORAGE_REQUEST_TIMEOUT', min(10, configured)))
+    return min(3, read_timeout), read_timeout
 
 
 def _expected_schema_version():
@@ -661,7 +666,7 @@ def reconcile_catalog(problems=None):
             f'{_base_url()}/catalog/problems:reconcile',
             headers={**_json_headers(request_id=request_id), 'Idempotency-Key': request_id},
             json=payload,
-            timeout=_timeout(),
+            timeout=_timeout(reconcile=True),
         )
         resp.raise_for_status()
         data = resp.json()
