@@ -193,7 +193,7 @@ def _send_submission(submission, rejudge, batch_rejudge, judge_id, dispatch_id=N
     if hasattr(submission, 'invocation_item'):
         priority = DEFAULT_PRIORITY
     elif submission.is_running_priority_contest:
-        priority = SELECTED_CONTEST_PRIORITY
+        priority = CONTEST_SUBMISSION_PRIORITY if rejudge or batch_rejudge else SELECTED_CONTEST_PRIORITY
     elif batch_rejudge:
         priority = BATCH_REJUDGE_PRIORITY
     elif rejudge:

@@ -370,8 +370,8 @@ class InvocationTests(CommonDataMixin, TestCase):
                 (False, False, start, (2, 3, 4, 4)),
                 (True, False, start, (1, 3, 4, 4)),
                 (True, True, start - tick, (1, 3, 4, 4)),
-                (True, True, start, (0, 0, 0, 0)),
-                (True, True, end - tick, (0, 0, 0, 0)),
+                (True, True, start, (0, 1, 1, 1)),
+                (True, True, end - tick, (0, 1, 1, 1)),
                 (True, True, end, (1, 3, 4, 4)),
                 (True, True, end + tick, (1, 3, 4, 4)),
                 (False, True, start, (2, 3, 4, 4))):
