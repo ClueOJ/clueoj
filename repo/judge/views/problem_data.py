@@ -926,11 +926,11 @@ def problem_data_file(request, problem, path):
     if not empty and getattr(settings, 'STORAGE_DIRECT_DOWNLOAD_ENABLED', False):
         from judge.utils.storage_client import request_download_url
         usage = getattr(object, 'storage_usage', None)
-        ready = _storage_projection_ready_for_download(usage)
+        ready = bool(usage and (usage.r2_status or '').upper() == 'READY')
         is_canonical_zip = bool(data and data.zipfile and data.zipfile.name == os.path.join(problem, path))
         local_exists = problem_data_storage.exists(os.path.join(problem, path))
         if ready and ((is_canonical_zip and not owned_dataset) or not local_exists):
-            if owned_dataset:
+            if owned_dataset and (data.zipfile or not object.is_manually_managed):
                 # Only a snapshot containing the current archive may supply
                 # auxiliary files. Never issue a URL for a stale foreign snapshot.
                 if not data.zipfile:
