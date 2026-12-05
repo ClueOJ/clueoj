@@ -500,6 +500,9 @@ def storage_pull_changes():
 @shared_task(name='storage_full_reconcile')
 def storage_full_reconcile():
     """Trigger full reconciliation on the storage app side."""
+    if not (getattr(settings, 'STORAGE_PLATFORM_ENABLED', False) and
+            getattr(settings, 'STORAGE_CATALOG_SYNC_ENABLED', False)):
+        return
     problems = Problem.objects.order_by('pk').prefetch_related('organizations').select_related(
         'storage_owner_organization', 'mirror_of', 'mirror_root',
     ).iterator(chunk_size=500)
