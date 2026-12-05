@@ -209,7 +209,7 @@ def notify_problem_deleted_on_commit(problem, mutation_id=None):
     ))
 
 
-def get_sync_changes(cursor=None, limit=500):
+def get_sync_changes(cursor=None, limit=500, until=None):
     """GET /api/v1/sync/changes — pull incremental catalog changes.
 
     Returns (changes, next_cursor, has_more) or (None, None, False) on error.
@@ -217,6 +217,8 @@ def get_sync_changes(cursor=None, limit=500):
     if not _token():
         return None, None, False
     params = {'limit': limit}
+    if until:
+        params['until'] = until
     if cursor:
         params['cursor'] = cursor
     try:

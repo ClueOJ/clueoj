@@ -62,12 +62,13 @@ def storage_sync_catalog(self):
     try:
         status = _system_status()
         cursor = status.sync_cursor or None
+        until = timezone.now().isoformat()
         total_processed = 0
         pages = 0
         while pages < SYNC_MAX_PAGES:
             if not _renew_sync_lease(owner):
                 raise StorageSyncLeaseLost('storage sync lease lost before fetch')
-            changes, next_cursor, has_more = storage_client.get_sync_changes(cursor=cursor, limit=500)
+            changes, next_cursor, has_more = storage_client.get_sync_changes(cursor=cursor, limit=500, until=until)
             if changes is None:
                 logger.warning('storage_sync_catalog: failed to fetch changes')
                 storage_mark_stale()
