@@ -947,7 +947,9 @@ class StorageEvictionRulesTaskTestCase(TestCase):
     )
     @patch('judge.tasks.storage.storage_sync_after_evict.delay')
     @patch('judge.utils.storage_client.request_problem_eviction', return_value={'job_id': 'admin-1'})
-    def test_manual_evict_schedules_sync_after_job(self, mock_evict, mock_sync):
+    @patch('judge.utils.storage_client.get_eviction_cutoff', return_value=None)
+    def test_manual_evict_schedules_sync_after_job(self, mock_cutoff, mock_evict, mock_sync):
+        mock_cutoff.return_value = timezone.now()
         from judge.tasks.storage import storage_evict_problem
 
         storage_evict_problem(self.problem.pk)

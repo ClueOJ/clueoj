@@ -303,6 +303,20 @@ def ensure_problem_ready(problem_id, idempotency_key=None):
         return {'ready': False, 'state': READY_STATE_UNAVAILABLE, 'status_code': None}
 
 
+def get_eviction_cutoff():
+    from django.utils.dateparse import parse_datetime
+
+    if not _token():
+        return None
+    try:
+        response = requests.get(f'{_base_url()}/eviction-clock', headers=_headers(), timeout=_timeout())
+        response.raise_for_status()
+        return parse_datetime(response.json()['idle_before'])
+    except (requests.RequestException, KeyError, TypeError, ValueError):
+        logger.warning('Could not obtain storage eviction cutoff')
+        return None
+
+
 def request_problem_eviction(problem_id, idle_before, idempotency_key=None, dry_run=False):
     """Queue a guarded local eviction for a problem.
 

@@ -646,11 +646,21 @@ def storage_evict_problem(self, problem_id, attempt=1):
         return {'disabled': True, 'reason': reason}
     if not Problem.objects.filter(pk=problem_id, is_locked=True).exists():
         return {'disabled': True, 'reason': 'test_data_unlocked'}
-    now = timezone.now()
+    from judge.models import Submission
+
+    cutoff = storage_client.get_eviction_cutoff()
+    if cutoff is None:
+        return {'disabled': True, 'reason': 'storage_clock_unavailable'}
+    active = Submission.objects.filter(
+        models.Q(problem_id=problem_id) | models.Q(problem__mirror_root_id=problem_id),
+        status__in=Submission.IN_PROGRESS_GRADING_STATUS,
+    ).exists()
+    if active:
+        return {'disabled': True, 'reason': 'submission_in_progress'}
     result = storage_client.request_problem_eviction(
         problem_id,
-        idle_before=now,
-        idempotency_key='admin-evict:%s:%s' % (problem_id, int(now.timestamp()) // 60),
+        idle_before=cutoff,
+        idempotency_key='admin-evict:%s:%s' % (problem_id, int(cutoff.timestamp()) // 60),
     )
     deferred = isinstance(result, dict) and result.get('retryable') and result.get('code') in (
         'problem_operation_conflict', 'local_integrity_mismatch', 'r2_not_ready',
