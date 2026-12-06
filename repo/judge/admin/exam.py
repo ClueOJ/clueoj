@@ -275,7 +275,7 @@ class ExamTagAdminForm(ModelForm):
         existing_years = list(ExamTag.objects.exclude(year__isnull=True).values_list('year', flat=True))
         floor_year = min(existing_years) if existing_years else current_year - 20
         floor_year = min(floor_year, current_year - 20)
-        year_values = list(range(current_year, floor_year - 1, -1))
+        year_values = list(range(current_year + 1, floor_year - 1, -1))
         current_value = getattr(self.instance, 'year', None)
         if current_value and current_value not in year_values:
             year_values.append(current_value)
