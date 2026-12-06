@@ -758,7 +758,7 @@ class ProblemImportPolygonForm(Form):
             existing_years = list(ExamTag.objects.exclude(year__isnull=True).values_list('year', flat=True))
             floor_year = min(existing_years) if existing_years else current_year - 20
             floor_year = min(floor_year, current_year - 20)
-            year_values = list(range(current_year, floor_year - 1, -1))
+            year_values = list(range(current_year + 1, floor_year - 1, -1))
             self.fields['new_exam_tag_year'].choices = [('', '---------')] + [(year, str(year)) for year in year_values]
 
             provinces = list(
