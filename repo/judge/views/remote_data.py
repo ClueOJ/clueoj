@@ -61,12 +61,9 @@ def remote_data(request):
     allowed = {item['path'] for item in manifest['files']}
     if any(path not in allowed for path in paths):
         return JsonResponse({'error': 'Path is outside the grading manifest.'}, status=403)
-    urls = {}
-    for path in set(paths):
-        result = storage_client.request_download_url(ticket['root'], ttl_seconds=300, path=path)
-        if result is None:
-            return JsonResponse({'error': 'Grading data is not available from storage.'}, status=503)
-        urls[path] = result
+    urls = storage_client.request_download_urls(ticket['root'], paths)
+    if urls is None:
+        return JsonResponse({'error': 'Grading data is not available from storage.'}, status=503)
     if _locked_current(ticket) is None:
         return JsonResponse({'error': 'This grading run is no longer eligible.'}, status=409)
     payload = {'sha256': ticket['manifest'], 'downloads': urls}

@@ -82,8 +82,13 @@ def _minted_service_token(secret):
         return token
 
 
-def _timeout():
-    return getattr(settings, 'STORAGE_SERVICE_TIMEOUT', 10)
+def _timeout(*, reconcile=False):
+    configured = float(getattr(settings, 'STORAGE_SERVICE_TIMEOUT', 10))
+    if reconcile:
+        read_timeout = float(getattr(settings, 'STORAGE_RECONCILE_TIMEOUT', configured))
+    else:
+        read_timeout = float(getattr(settings, 'STORAGE_REQUEST_TIMEOUT', min(10, configured)))
+    return min(3, read_timeout), read_timeout
 
 
 def _expected_schema_version():
@@ -205,7 +210,7 @@ def notify_problem_deleted_on_commit(problem, mutation_id=None):
     ))
 
 
-def get_sync_changes(cursor=None, limit=500):
+def get_sync_changes(cursor=None, limit=500, until=None):
     """GET /api/v1/sync/changes — pull incremental catalog changes.
 
     Returns (changes, next_cursor, has_more) or (None, None, False) on error.
@@ -213,6 +218,8 @@ def get_sync_changes(cursor=None, limit=500):
     if not _token():
         return None, None, False
     params = {'limit': limit}
+    if until:
+        params['until'] = until
     if cursor:
         params['cursor'] = cursor
     try:
@@ -297,6 +304,20 @@ def ensure_problem_ready(problem_id, idempotency_key=None):
         return {'ready': False, 'state': READY_STATE_UNAVAILABLE, 'status_code': None}
 
 
+def get_eviction_cutoff():
+    from django.utils.dateparse import parse_datetime
+
+    if not _token():
+        return None
+    try:
+        response = requests.get(f'{_base_url()}/eviction-clock', headers=_headers(), timeout=_timeout())
+        response.raise_for_status()
+        return parse_datetime(response.json()['idle_before'])
+    except (requests.RequestException, KeyError, TypeError, ValueError):
+        logger.warning('Could not obtain storage eviction cutoff')
+        return None
+
+
 def request_problem_eviction(problem_id, idle_before, idempotency_key=None, dry_run=False):
     """Queue a guarded local eviction for a problem.
 
@@ -366,6 +387,32 @@ def request_download_url(problem_external_id, ttl_seconds=180, path=None):
         return data
     except Exception:
         logger.warning('Failed to request download URL for problem %s: ', problem_external_id, exc_info=True)
+        return None
+
+
+def request_download_urls(problem_external_id, paths, ttl_seconds=300):
+    paths = list(dict.fromkeys(paths))
+    if not paths:
+        return {}
+    if not _token():
+        return None
+    try:
+        response = requests.post(
+            f'{_base_url()}/downloads/batch',
+            headers=_json_headers(request_id=str(uuid.uuid4())),
+            json={'problem_external_id': str(problem_external_id), 'paths': paths, 'ttl_seconds': ttl_seconds},
+            timeout=_timeout(),
+        )
+        response.raise_for_status()
+        urls = response.json()
+        if not isinstance(urls, dict) or set(urls) != set(paths):
+            raise StorageClientError('Incomplete batch download response')
+        for entry in urls.values():
+            if not isinstance(entry, dict) or not entry.get('url'):
+                raise StorageClientError('Invalid batch download entry')
+        return urls
+    except (requests.RequestException, ValueError, StorageClientError):
+        logger.warning('Failed to issue batch download for problem %s', problem_external_id)
         return None
 
 
@@ -650,24 +697,47 @@ def reconcile_catalog(problems=None):
     """POST /api/v1/catalog/problems:reconcile — trigger full catalog reconciliation."""
     if not _token():
         return None
-    try:
+    def send(path, payload):
         request_id = str(uuid.uuid4())
-        payload = {
-            'schema_version': _expected_schema_version(),
-            'observed_at': timezone.now().isoformat(),
-        }
-        if problems is not None:
-            payload['problems'] = [problem_catalog_payload(problem) for problem in problems]
-        resp = requests.post(
-            f'{_base_url()}/catalog/problems:reconcile',
+        response = requests.post(
+            f'{_base_url()}/catalog/{path}',
             headers={**_json_headers(request_id=request_id), 'Idempotency-Key': request_id},
             json=payload,
-            timeout=_timeout(),
+            timeout=_timeout(reconcile=True),
         )
-        resp.raise_for_status()
-        data = resp.json()
-        _validate_schema(data)
-        return data
+        response.raise_for_status()
+        return response.json()
+
+    try:
+        started_at = timezone.now().isoformat()
+        rows = [problem_catalog_payload(problem) for problem in problems or ()]
+        # Roots must exist before a mirror referencing them crosses a page boundary.
+        by_id = {row['external_id']: row for row in rows}
+        ordered = []
+        emitted = set()
+        def emit(row, visiting):
+            key = row['external_id']
+            if key in emitted:
+                return
+            if key in visiting:
+                raise StorageClientError('Cycle in catalog mirror relationships')
+            parent = by_id.get(row['mirror_of_external_id'])
+            if parent:
+                emit(parent, visiting | {key})
+            ordered.append(row)
+            emitted.add(key)
+
+        for row in rows:
+            emit(row, set())
+        scheduled = 0
+        for start in range(0, len(ordered), 250):
+            result = send('reconcile/page', {'problems': ordered[start:start + 250]})
+            scheduled += result['scheduled_backups']
+        result = send('reconcile/complete', {
+            'external_ids': list(by_id), 'started_at': started_at,
+        })
+        return {'discovered': len(rows), 'present': len(rows), 'missing': result['missing'],
+                'orphan': 0, 'mirror': 0, 'scheduled_backups': scheduled}
     except Exception:
         logger.warning('Failed to trigger catalog reconcile: ', exc_info=True)
         return None

@@ -62,12 +62,13 @@ def storage_sync_catalog(self):
     try:
         status = _system_status()
         cursor = status.sync_cursor or None
+        until = timezone.now().isoformat()
         total_processed = 0
         pages = 0
         while pages < SYNC_MAX_PAGES:
             if not _renew_sync_lease(owner):
                 raise StorageSyncLeaseLost('storage sync lease lost before fetch')
-            changes, next_cursor, has_more = storage_client.get_sync_changes(cursor=cursor, limit=500)
+            changes, next_cursor, has_more = storage_client.get_sync_changes(cursor=cursor, limit=500, until=until)
             if changes is None:
                 logger.warning('storage_sync_catalog: failed to fetch changes')
                 storage_mark_stale()
@@ -105,7 +106,7 @@ def storage_sync_catalog(self):
             if not has_more or not next_cursor:
                 break
         else:
-            raise StorageSyncMalformedChange('storage sync page limit exceeded')
+            logger.info('storage_sync_catalog: page budget reached, continuing next run')
         logger.info('storage_sync_catalog: processed %d changes', total_processed)
         _rebuild_organization_usage()
         _prune_usage_samples()
@@ -500,6 +501,9 @@ def storage_pull_changes():
 @shared_task(name='storage_full_reconcile')
 def storage_full_reconcile():
     """Trigger full reconciliation on the storage app side."""
+    if not (getattr(settings, 'STORAGE_PLATFORM_ENABLED', False) and
+            getattr(settings, 'STORAGE_CATALOG_SYNC_ENABLED', False)):
+        return
     from judge.utils.problem_organization import problem_organization
 
     problems = Problem.objects.annotate(
@@ -644,11 +648,21 @@ def storage_evict_problem(self, problem_id, attempt=1):
         return {'disabled': True, 'reason': reason}
     if not Problem.objects.filter(pk=problem_id, is_locked=True).exists():
         return {'disabled': True, 'reason': 'test_data_unlocked'}
-    now = timezone.now()
+    from judge.models import Submission
+
+    cutoff = storage_client.get_eviction_cutoff()
+    if cutoff is None:
+        return {'disabled': True, 'reason': 'storage_clock_unavailable'}
+    active = Submission.objects.filter(
+        models.Q(problem_id=problem_id) | models.Q(problem__mirror_root_id=problem_id),
+        status__in=Submission.IN_PROGRESS_GRADING_STATUS,
+    ).exists()
+    if active:
+        return {'disabled': True, 'reason': 'submission_in_progress'}
     result = storage_client.request_problem_eviction(
         problem_id,
-        idle_before=now,
-        idempotency_key='admin-evict:%s:%s' % (problem_id, int(now.timestamp()) // 60),
+        idle_before=cutoff,
+        idempotency_key='admin-evict:%s:%s' % (problem_id, int(cutoff.timestamp()) // 60),
     )
     deferred = isinstance(result, dict) and result.get('retryable') and result.get('code') in (
         'problem_operation_conflict', 'local_integrity_mismatch', 'r2_not_ready',

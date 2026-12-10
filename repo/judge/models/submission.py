@@ -235,7 +235,8 @@ class Submission(models.Model):
                                    can_wait_for_remote_data(self.problem))
                 # Missing VDS data can wait for remote bootstrap/availability.
                 # Never trigger a local restore merely because remote is busy.
-                if local_usable or target.has_external_problem or wait_for_remote:
+                fence_local_access = getattr(settings, 'STORAGE_PLATFORM_ENABLED', False)
+                if (local_usable and not fence_local_access) or target.has_external_problem or wait_for_remote:
                     cache.delete(retry_cache_key)
                     cache.delete(idempotency_cache_key)
                 else:

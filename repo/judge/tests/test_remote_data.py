@@ -453,7 +453,7 @@ class RemoteRoutingAndEndpointTests(RemoteFixtures, TestCase):
                 status='P', batch_scoring=sub.batch_scoring, judged_on=self.remote,
             )
 
-    @patch('judge.views.remote_data.storage_client.request_download_url')
+    @patch('judge.views.remote_data.storage_client.request_download_urls')
     def test_unlock_during_url_request_prevents_response(self, download):
         sub = self.submission(status='P', judge=self.remote)
 
