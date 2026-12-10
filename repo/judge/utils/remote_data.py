@@ -143,6 +143,14 @@ def remote_ready(root, include_manifest=False):
     return row if row and row.sha256 and row.sha256 == row.ready_sha256 else None
 
 
+def remote_manifest_for_problem(problem):
+    """Return the dispatchable manifest for the original submitted problem."""
+    if (not settings.REMOTE_JUDGING_ENABLED or not settings.REMOTE_JUDGE_DATA_URL or
+            not problem.is_locked or problem.is_manually_managed or problem.has_external_problem):
+        return None
+    return remote_ready(problem.mirror_of if problem.is_mirror else problem)
+
+
 def can_wait_for_remote_data(problem):
     """Allow archived managed data to queue without restoring it onto the VDS.
 

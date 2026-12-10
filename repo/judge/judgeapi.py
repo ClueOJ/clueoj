@@ -180,9 +180,7 @@ def _send_submission(submission, rejudge, batch_rejudge, judge_id, dispatch_id=N
     banned_judges = []
     contest_submission = getattr(submission, 'contest', None)
     if contest_submission is not None:
-        participation = contest_submission.participation
-        if participation.live or participation.spectate:
-            banned_judges = list(participation.contest.banned_judges.values_list('name', flat=True))
+        banned_judges = list(contest_submission.participation.submission_banned_judges.values_list('name', flat=True))
 
     judge_problem_code = submission.problem.code
 

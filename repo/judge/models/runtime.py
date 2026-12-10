@@ -147,6 +147,7 @@ class Judge(models.Model):
                                        help_text=_('The tier of this judge. Only online judges of the minimum tier '
                                                    'will be used. This is used for high-availability.'))
     online = models.BooleanField(verbose_name=_('judge online status'), default=False)
+    supports_remote_data = models.BooleanField(default=False, editable=False)
     start_time = models.DateTimeField(verbose_name=_('judge start time'), null=True)
     ping = models.FloatField(verbose_name=_('response time'), null=True)
     load = models.FloatField(verbose_name=_('system load'), null=True,

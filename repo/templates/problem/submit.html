@@ -88,6 +88,26 @@
                     dropdown.attr('id', 'judge-select2');
                 });
 
+                var remoteJudgeLanguages = new Map({{ form.remote_judge_languages.items()|list|tojson }});
+                if (remoteJudgeLanguages.size) {
+                    var $judge = $('select#id_judge');
+                    var judgeOptions = $judge.children('option').get();
+                    function updateJudgeOptions() {
+                        var languageId = Number($('#id_language').val());
+                        var selectedJudge = $judge.val();
+                        var availableOptions = judgeOptions.filter(function (option) {
+                            return !remoteJudgeLanguages.has(option.value) ||
+                                remoteJudgeLanguages.get(option.value).includes(languageId);
+                        });
+                        $judge.children('option').detach();
+                        $judge.append(availableOptions).val(selectedJudge);
+                        if ($judge.val() === null) $judge.val('');
+                        $judge.trigger('change.select2');
+                    }
+                    $('#id_language').on('change', updateJudgeOptions);
+                    updateJudgeOptions();
+                }
+
                 $('#id_language').change(function () {
                     var lang = $("#id_language").find("option:selected").attr('data-ace');
                     window.ace_source.getSession().setMode("ace/mode/" + lang);
@@ -340,6 +360,7 @@
 
         <hr>
 
+        {{ form.judge.errors }}
         {% if no_judges %}
             <span style="color: red">{{ _('No judge is available for this problem.') }}</span>
         {% else %}

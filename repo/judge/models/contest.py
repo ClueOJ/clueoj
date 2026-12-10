@@ -20,6 +20,7 @@ from moss import MOSS_LANG_C, MOSS_LANG_CC, MOSS_LANG_JAVA, MOSS_LANG_PASCAL, MO
 from judge import contest_format, event_poster as event
 from judge.models.problem import Problem
 from judge.models.profile import Organization, Profile
+from judge.models.runtime import Judge
 from judge.models.submission import Submission
 from judge.ratings import rate_contest
 from judge.utils.unicode import utf8bytes
@@ -681,6 +682,12 @@ class ContestParticipation(models.Model):
     @property
     def spectate(self):
         return self.virtual == self.SPECTATE
+
+    @property
+    def submission_banned_judges(self):
+        if self.live or self.spectate:
+            return self.contest.banned_judges.all()
+        return Judge.objects.none()
 
     @cached_property
     def pre_registered(self):
