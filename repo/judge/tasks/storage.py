@@ -500,9 +500,11 @@ def storage_pull_changes():
 @shared_task(name='storage_full_reconcile')
 def storage_full_reconcile():
     """Trigger full reconciliation on the storage app side."""
-    problems = Problem.objects.order_by('pk').prefetch_related('organizations').select_related(
-        'storage_owner_organization', 'mirror_of', 'mirror_root',
-    ).iterator(chunk_size=500)
+    from judge.utils.problem_organization import problem_organization
+
+    problems = Problem.objects.annotate(
+        reporting_organization_id=problem_organization(),
+    ).order_by('pk').iterator(chunk_size=500)
     result = storage_client.reconcile_catalog(problems=problems)
     if result is None:
         storage_mark_stale()

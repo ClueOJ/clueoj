@@ -10,14 +10,15 @@ from unittest.mock import Mock, patch
 
 from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.core.management import call_command
 from django.db import OperationalError, close_old_connections, connection
 from django.test import TestCase, TransactionTestCase, override_settings, skipUnlessDBFeature
 from django.urls import reverse
 
 from judge.bridge.judge_handler import JudgeHandler
 from judge.bridge.judge_list import InvalidSubmission, JudgeList
-from judge.models import (Language, Problem, ProblemData, ProblemDataManifest, ProblemTestCase, StorageProblemUsage,
-                          Submission, SubmissionSource, problem_data_storage)
+from judge.models import (Language, Problem, ProblemData, ProblemDataManifest, ProblemTestCase, ProblemTestDataUsage,
+                          StorageProblemUsage, Submission, SubmissionSource, problem_data_storage)
 from judge.models.problem import ProblemTestcaseAccess
 from judge.models.tests.util import create_problem, create_problem_type, create_user
 from judge.utils.problem_data import problem_data_lock, problem_data_lock_path
@@ -278,8 +279,38 @@ class TestDataLockTests(TestCase):
         self.problem.refresh_from_db()
         self.assertTrue(self.problem.is_locked)
         self.assertTrue(self.problem.data_files.has_yml())
+        usage = ProblemTestDataUsage.objects.get(problem=self.problem)
+        archive = Path(self.problem.data_files.zipfile.path)
+        self.assertEqual(usage.size_bytes, archive.stat().st_size + (self.data_folder / 'init.yml').stat().st_size)
         sub.refresh_from_db()
         self.assertEqual(sub.status, 'AB')
+
+    @patch('judge.utils.test_data_lock.abort_test_submissions')
+    @patch('judge.utils.storage_client.requests.get')
+    def test_backfill_uses_local_files_or_applied_manifest_and_can_be_retried(self, http, abort):
+        self.unlocked()
+        self.data_folder.mkdir(parents=True, exist_ok=True)
+        (self.data_folder / 'retired.zip').write_bytes(b'old archive')
+        self.assertEqual(self.client.post(self.url, self.payload()).status_code, 302)
+        usage = ProblemTestDataUsage.objects.get(problem=self.problem)
+        manifest = ProblemDataManifest.objects.get(problem=self.problem)
+        files = {file['path']: file['size'] for file in manifest.manifest['files']}
+        self.assertEqual(usage.size_bytes, files['tests.zip'] + files['init.yml'])
+        self.assertIn('retired.zip', files)
+
+        manifest.delete()
+        ProblemTestDataUsage.objects.filter(problem=self.problem).delete()
+        call_command('backfill_problem_test_data_usage', problem=self.problem.code, stdout=io.StringIO())
+        self.assertEqual(ProblemTestDataUsage.objects.get(problem=self.problem).size_bytes, usage.size_bytes)
+
+        manifest.pk = None
+        manifest.save()
+        ProblemTestDataUsage.objects.filter(problem=self.problem).delete()
+        shutil.rmtree(self.data_folder)
+        for _ in range(2):
+            call_command('backfill_problem_test_data_usage', problem=self.problem.code, stdout=io.StringIO())
+            self.assertEqual(ProblemTestDataUsage.objects.get(problem=self.problem).size_bytes, usage.size_bytes)
+        http.assert_not_called()
 
     @patch('judge.utils.test_data_lock.abort_test_submissions')
     def test_can_apply_empty_to_a_new_problem_and_retry(self, abort):
@@ -317,6 +348,8 @@ class TestDataLockTests(TestCase):
         self.assertFalse(self.problem.is_locked)
         self.assertFalse(self.problem.cases.exists())
         self.assertTrue(self.problem.data_files.tests_applied_empty)
+        usage = ProblemTestDataUsage.objects.get(problem=self.problem)
+        self.assertEqual(usage.size_bytes, 0)
         self.assertFalse((self.data_folder / 'init.yml').exists())
         self.assertEqual(Path(archive.path).read_bytes(), original_archive)
         self.assertEqual((old_manifest.sha256, old_manifest.ready_sha256), ('', ''))
@@ -404,6 +437,7 @@ class TestDataLockTests(TestCase):
         self.assertEqual(self.client.post(self.url, self.payload()).status_code, 302)
         self.assertEqual(self.client.post(self.url, {'action': 'unlock-tests'}).status_code, 302)
         original = ProblemDataManifest.objects.get(problem=self.problem)
+        old_usage = ProblemTestDataUsage.objects.get(problem=self.problem)
         init = self.data_folder / 'init.yml'
         old_yaml = init.read_bytes()
         cases = self.problem.cases.all()
@@ -421,6 +455,8 @@ class TestDataLockTests(TestCase):
         self.assertFalse(self.problem.data_files.tests_applied_empty)
         self.assertFalse(self.problem.is_locked)
         self.assertEqual(ProblemDataManifest.objects.get(problem=self.problem).sha256, original.sha256)
+        usage = ProblemTestDataUsage.objects.get(problem=self.problem)
+        self.assertEqual(usage.size_bytes, old_usage.size_bytes)
 
     @patch('judge.utils.test_data_lock.abort_test_submissions')
     def test_invalid_new_archive_cannot_be_applied_as_empty(self, abort):
@@ -524,6 +560,7 @@ class TestDataLockConcurrencyTests(TransactionTestCase):
         self.assertFalse(problem.is_locked)
         self.assertFalse(problem.data_files.tests_applied_empty)
         self.assertEqual(ProblemDataManifest.objects.get(problem=problem).sha256, manifest.sha256)
+        self.assertGreater(ProblemTestDataUsage.objects.get(problem=problem).size_bytes, 0)
 
         def check_commit(problem_id, *args, **kwargs):
             self.assertEqual(problem_id, problem.pk)

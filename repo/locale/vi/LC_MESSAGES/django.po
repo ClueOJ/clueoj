@@ -10091,3 +10091,52 @@ msgstr "Ưu tiên"
 
 msgid "Priority judging"
 msgstr "Ưu tiên chấm"
+
+msgid "Test data by organization"
+msgstr "Test theo tổ chức"
+
+#, python-format
+msgid "%(organization)s test data"
+msgstr "Test của %(organization)s"
+
+msgid "Test data without an organization"
+msgstr "Test không thuộc tổ chức"
+
+msgid "Test data"
+msgstr "Dữ liệu test"
+
+msgid "Test cases"
+msgstr "Số test"
+
+msgid "Test data size"
+msgstr "Dung lượng test"
+
+msgid "Test data size unavailable"
+msgstr "Chưa có số liệu dung lượng"
+
+msgid "Empty test data"
+msgstr "Bộ test rỗng"
+
+msgid "Editing test data"
+msgstr "Đang chỉnh sửa test"
+
+msgid "Mirror"
+msgstr "Dùng chung bộ test"
+
+msgid "Suites without size data"
+msgstr "Bộ test chưa có dung lượng"
+
+msgid "Size comes from the last applied test data. Tests are counted once per shared suite in each organization, and its size belongs to the source problem."
+msgstr "Dung lượng dựa trên lần Apply thành công gần nhất. Mỗi bộ test dùng chung chỉ được đếm một lần trong mỗi tổ chức. Dung lượng được tính cho bài gốc."
+
+msgid "No problems."
+msgstr "Không có bài nào."
+
+msgid "Tools"
+msgstr "Công cụ"
+
+msgid "Batch submit"
+msgstr "Nộp bài hàng loạt"
+
+msgid "Import users"
+msgstr "Nhập người dùng"

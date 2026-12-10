@@ -141,6 +141,10 @@ def problem_update(sender, instance, **kwargs):
 @receiver(pre_delete, sender=Problem)
 def problem_pre_delete(sender, instance, **kwargs):
     instance._exam_tag_ids_before_delete = _exam_tag_ids_for_problem(instance.id)
+    if getattr(settings, 'STORAGE_CATALOG_SYNC_ENABLED', False):
+        instance._storage_organization_id_before_delete = instance.organizations.order_by(
+            'pk',
+        ).values_list('pk', flat=True).first()
 
 
 @receiver(post_delete, sender=Problem)
@@ -151,6 +155,39 @@ def problem_delete(sender, instance, **kwargs):
     exam_tag_ids = set(getattr(instance, '_exam_tag_ids_before_delete', set()))
     for exam_tag_id in exam_tag_ids:
         queue_exam_progress_rebuild(exam_tag_id)
+
+
+@receiver(m2m_changed, sender=Problem.organizations.through)
+def problem_organizations_changed(sender, instance, action, reverse, pk_set, using, **kwargs):
+    if not getattr(settings, 'STORAGE_CATALOG_SYNC_ENABLED', False):
+        return
+    if reverse and action == 'pre_clear':
+        instance._storage_problem_ids_before_clear = tuple(sender.objects.using(using).filter(
+            organization_id=instance.pk,
+        ).values_list('problem_id', flat=True))
+        return
+    if action not in ('post_add', 'post_remove', 'post_clear'):
+        return
+    if not reverse:
+        problem_ids = (instance.pk,)
+    elif action == 'post_clear':
+        problem_ids = getattr(instance, '_storage_problem_ids_before_clear', ())
+    else:
+        problem_ids = tuple(pk_set or ())
+    if not problem_ids:
+        return
+
+    def notify():
+        from judge.utils.problem_organization import problem_organization
+        from judge.utils.storage_client import notify_problem_dirty, problem_catalog_payload
+
+        problems = Problem.objects.using(using).filter(pk__in=problem_ids).annotate(
+            reporting_organization_id=problem_organization(),
+        )
+        for problem in problems.iterator(chunk_size=500):
+            notify_problem_dirty(problem.pk, problem.code, catalog=problem_catalog_payload(problem))
+
+    transaction.on_commit(notify, using=using)
 
 
 @receiver(post_save, sender=Profile)

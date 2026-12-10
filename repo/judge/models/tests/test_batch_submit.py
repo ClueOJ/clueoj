@@ -245,15 +245,32 @@ class BatchSubmitTests(CommonDataMixin, TestCase):
 
     @override_settings(VNOJ_IGNORED_ORGANIZATION_SUBDOMAINS=['testserver'])
     def test_page_templates_and_url(self):
-        self.assertEqual(reverse('batch_submit'), '/batch-submit/')
+        batch_url = reverse('batch_submit')
+        tools_url = reverse('admin_tools')
+        self.assertEqual(batch_url, '/tools/batch-submit/')
         self.client.force_login(self.users['superuser'])
-        self.assertEqual(self.client.get(reverse('batch_submit')).status_code, 200)
-        self.assertEqual(self.client.get(reverse('batch_submit_detail', args=[self.batch().pk])).status_code, 200)
+        self.assertRedirects(self.client.get('/batch-submit/'), tools_url, fetch_redirect_response=False)
+        self.assertRedirects(self.client.get(tools_url), batch_url)
+        page = self.client.get(batch_url, HTTP_ACCEPT_LANGUAGE='en')
+        self.assertContains(page, 'class="button" href="%s" aria-current="page"' % batch_url)
+        self.assertContains(page, reverse('batch_submit_create'))
+        detail = self.client.get(
+            reverse('batch_submit_detail', args=[self.batch().pk]), HTTP_ACCEPT_LANGUAGE='en',
+        )
+        self.assertContains(detail, 'class="button" href="%s"' % batch_url)
+        for response in (page, detail):
+            self.assertContains(response, '<h2>Tools')
+            self.assertContains(response, '<title>Tools -')
 
     def test_create_idempotency(self):
         data = {'id':str(uuid.uuid4()), 'contest':self.contest.key, 'count':1}
         for _ in range(2):
-            self.assertEqual(self.request(batch_submit.create, data=data).status_code, 200)
+            response = self.request(batch_submit.create, data=data)
+            self.assertEqual(response.status_code, 200)
+            links = json.loads(response.content)
+            self.assertEqual(links['id'], data['id'])
+            self.assertEqual(links['detail_url'], reverse('batch_submit_detail', args=[data['id']]))
+            self.assertEqual(links['upload_url'], reverse('batch_submit_upload', args=[data['id']]))
         self.assertEqual(SubmissionBatch.objects.count(), 1)
 
     def test_preregistered_participation_is_started(self):

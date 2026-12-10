@@ -29,7 +29,8 @@ class JudgingUsageTests(TestCase):
         cls.org = create_organization('usage-org')
         cls.other_org = create_organization('other-org')
         cls.org.admins.add(cls.user.profile)
-        cls.problem = create_problem('usage-problem', storage_owner_organization=cls.org)
+        cls.problem = create_problem('usage-problem')
+        cls.problem.organizations.add(cls.other_org, cls.org)
         cls.language = Language.objects.create(key='USAGE', name='Usage', short_name='Usage', common_name='Usage')
 
     def submission(self, **kwargs):
@@ -59,8 +60,7 @@ class JudgingUsageTests(TestCase):
     def test_rejudge_and_owner_snapshot(self):
         sub = self.submission()
         first = PendingJudgingUsage.for_submission(sub.pk)
-        self.problem.storage_owner_organization = self.other_org
-        self.problem.save(update_fields=['storage_owner_organization'])
+        self.problem.organizations.remove(self.org)
         first.begin()
         first.record([{'position': 1, 'time': 10}])
         first.finish()
@@ -122,8 +122,7 @@ class JudgingUsageTests(TestCase):
         fixed = pytz.UTC.localize(datetime(2026, 8, 31, 17, 30))
         with patch('judge.utils.judging_usage.timezone.now', return_value=fixed):
             self.attempt(self.submission(), 3600)
-            self.problem.storage_owner_organization = None
-            self.problem.save(update_fields=['storage_owner_organization'])
+            self.problem.organizations.clear()
             self.attempt(self.submission(), 1800)
         params = {'start': '2026-09-01', 'end': '2026-09-02'}
         site = self.context(params)

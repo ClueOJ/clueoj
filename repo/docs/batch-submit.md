@@ -1,6 +1,8 @@
 # Batch submit
 
-`/batch-submit/` is restricted to active superusers on every endpoint. Migrate
+The **Tools** tab opens **Batch submit** at `/tools/batch-submit/` by default.
+The legacy `/batch-submit/` link redirects to `/tools/`. All batch endpoints
+require an active superuser. Migrate
 `judge.0243_submission_batch` and restart the web and Celery workers to enable it.
 No production credentials or remote services are needed for the local deployment.
 

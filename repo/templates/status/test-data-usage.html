@@ -1,0 +1,93 @@
+{% extends "base.html" %}
+
+{% block title_ruler %}{% endblock %}
+{% block title_row %}
+    {% set tab = 'test-data-usage' %}
+    {% if organization %}{% include "organization/tabs.html" %}
+    {% else %}{% include "status/status-tabs.html" %}{% endif %}
+{% endblock %}
+
+{% block body %}
+    {% if detail %}
+        <p><a href="{{ url('status_test_data_usage') }}">{{ _('Test data by organization') }}</a></p>
+        <div class="h-scrollable-table">
+            <table class="table striped">
+                <thead>
+                    <tr>
+                        <th>{{ _('Problem') }}</th>
+                        <th>{{ _('Test cases') }}</th>
+                        <th>{{ _('Test data size') }}</th>
+                        <th>{{ _('Status') }}</th>
+                    </tr>
+                </thead>
+                <tbody>
+                {% for problem in page.object_list %}
+                    <tr>
+                        <td><a href="{{ url('problem_detail', problem.code) }}">{{ problem.code }}</a></td>
+                        <td>{{ problem.reported_test_count if problem.reported_test_count is not none else '—' }}</td>
+                        <td>{{ problem.reported_size_bytes|filesizeformat(true) if problem.reported_size_bytes is not none else '—' }}</td>
+                        <td>
+                            {% if problem.external_test_data %}
+                                {{ _('Virtual Judge') }}
+                            {% else %}
+                                {% if problem.mirror_of_id %}
+                                    {{ _('Mirror') }} · <a href="{{ url('problem_detail', problem.mirror_of.code) }}">{{ problem.mirror_of.code }}</a>
+                                {% endif %}
+                                {% if problem.reported_size_bytes is none %}
+                                    {{ _('Test data size unavailable') }}
+                                {% elif problem.reported_test_count == 0 %}
+                                    {{ _('Empty test data') }}
+                                {% elif not (problem.mirror_of.is_locked if problem.mirror_of_id else problem.is_locked) %}
+                                    {{ _('Editing test data') }}
+                                {% endif %}
+                            {% endif %}
+                        </td>
+                    </tr>
+                {% else %}
+                    <tr><td colspan="4">{{ _('No problems.') }}</td></tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% if page.has_other_pages() %}
+            {% set prefix = '?' if organization else '?organization=unassigned&' %}
+            <p>
+                {% if page.has_previous() %}<a href="{{ prefix }}page={{ page.previous_page_number() }}">{{ _('Previous') }}</a>{% endif %}
+                {{ page.number }} / {{ page.paginator.num_pages }}
+                {% if page.has_next() %}<a href="{{ prefix }}page={{ page.next_page_number() }}">{{ _('Next') }}</a>{% endif %}
+            </p>
+        {% endif %}
+    {% else %}
+        <p>{{ _('Size comes from the last applied test data. Tests are counted once per shared suite in each organization, and its size belongs to the source problem.') }}</p>
+        <div class="h-scrollable-table">
+            <table class="table striped">
+                <thead>
+                    <tr>
+                        <th>{{ _('Organization') }}</th>
+                        <th>{{ _('Problems') }}</th>
+                        <th>{{ _('Test cases') }}</th>
+                        <th>{{ _('Test data size') }}</th>
+                        <th>{{ _('Suites without size data') }}</th>
+                    </tr>
+                </thead>
+                <tbody>
+                {% for row in organizations %}
+                    <tr>
+                        {% if row.organization %}
+                            <td><a href="{{ url('organization_test_data_usage', row.organization.slug) }}">{{ row.organization.name }}</a></td>
+                        {% else %}
+                            <td><a href="{{ url('status_test_data_usage') }}?organization=unassigned">{{ _('No organization') }}</a></td>
+                        {% endif %}
+                        <td>{{ row.problems }}</td>
+                        <td>{{ row.tests }}</td>
+                        <td>{{ row.size|filesizeformat(true) }}</td>
+                        <td>{{ row.missing }}</td>
+                    </tr>
+                {% else %}
+                    <tr><td colspan="5">{{ _('No problems.') }}</td></tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    {% endif %}
+{% endblock %}

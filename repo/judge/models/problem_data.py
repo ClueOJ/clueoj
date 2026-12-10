@@ -8,7 +8,7 @@ from django.utils.translation import gettext_lazy as _
 
 from judge.utils.problem_data import ProblemDataStorage, problem_data_lock, problem_data_lock_key_for_problem
 
-__all__ = ['problem_data_storage', 'problem_directory_file', 'ProblemData', 'ProblemDataManifest',
+__all__ = ['problem_data_storage', 'problem_directory_file', 'ProblemData', 'ProblemDataManifest', 'ProblemTestDataUsage',
            'ProblemTestCase', 'CHECKERS']
 
 problem_data_storage = ProblemDataStorage()
@@ -218,6 +218,15 @@ class ProblemDataManifest(models.Model):
     manifest = models.JSONField(default=dict)
     sha256 = models.CharField(max_length=64, blank=True, default='')
     ready_sha256 = models.CharField(max_length=64, blank=True, default='')
+
+
+class ProblemTestDataUsage(models.Model):
+    """Size of the last applied test data for a root problem."""
+
+    problem = models.OneToOneField(
+        'Problem', primary_key=True, related_name='test_data_usage', on_delete=models.CASCADE,
+    )
+    size_bytes = models.PositiveBigIntegerField()
 
 
 class ProblemTestCase(models.Model):

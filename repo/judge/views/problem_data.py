@@ -25,7 +25,8 @@ from django.views.generic import DetailView
 
 from judge.forms import FREE_ORGANIZATION_PLAN_MESSAGE
 from judge.highlight_code import highlight_code
-from judge.models import Language, Problem, ProblemData, ProblemTestCase, Submission, problem_data_storage
+from judge.models import Language, Problem, ProblemData, ProblemTestCase, ProblemTestDataUsage, Submission, \
+    problem_data_storage
 from judge.models.problem_data import CUSTOM_CHECKERS, IO_METHODS
 from judge.utils.problem_data import (ProblemDataCompiler, ProblemDataError, clear_inactive_problem_data,
                                       has_applied_empty_tests, problem_data_lock, rollback_problem_data_files)
@@ -34,6 +35,7 @@ from judge.utils import test_data_lock
 from judge.utils.batch_scoring import editable_batch_policies, save_batch_policies
 from judge.utils.conservative import dependency_context, save_dependencies
 from judge.utils.problem_mirror import get_mirrorable_source_queryset, test_data_source, validate_mirror_source_for_target
+from judge.utils.problem_test_data_usage import save_test_data_usage
 from judge.utils.unicode import utf8text
 from judge.utils.views import TitleMixin, add_file_response, generic_message
 from judge.views.problem import ProblemMixin
@@ -777,11 +779,16 @@ class ProblemDataView(TitleMixin, ProblemManagerMixin):
                             if data and data.tests_applied_empty:
                                 # Compile removed init.yml and invalidated the old manifest.
                                 # Keep the admission gate closed until there are tests to judge.
+                                save_test_data_usage(applied, data)
                                 return response
                             if not scoring_only and not (data and data.has_yml()):
                                 raise ValidationError(_('Define valid test cases before applying the test data.'))
                         from judge.utils.remote_data import publish_manifest
-                        publish_manifest(applied)
+                        manifest = publish_manifest(applied)
+                        if getattr(self, '_data_source_only', False):
+                            ProblemTestDataUsage.objects.filter(problem=applied).delete()
+                        elif not scoring_only and not save_test_data_usage(applied, data, manifest):
+                            ProblemTestDataUsage.objects.filter(problem=applied).delete()
                         Problem.objects.filter(pk=problem.pk).update(is_locked=True)
                     return response
         except (ValidationError, ProblemDataError, BadZipfile, OSError) as exc:

@@ -50,8 +50,13 @@ class ImportUsersTests(TestCase):
         self.assertFalse(User.objects.filter(username='blocked_user').exists())
 
     def test_page_and_sample(self):
-        self.assertEqual(self.url, '/import-users/')
-        page = self.client.get(self.url)
+        self.assertEqual(self.url, '/tools/import-users/')
+        self.assertRedirects(self.client.get('/import-users/'), self.url)
+        self.assertRedirects(self.client.get('/import-users/?sample=1'), self.url + '?sample=1')
+        page = self.client.get(self.url, HTTP_ACCEPT_LANGUAGE='en')
+        self.assertContains(page, '<h2>Tools')
+        self.assertContains(page, 'class="button" href="/tools/import-users/" aria-current="page"')
+        self.assertContains(page, '<strong>Import users</strong>')
         self.assertContains(page, 'Tải CSV mẫu')
         response = self.client.get(self.url, {'sample': '1'})
         self.assertEqual(response.status_code, 200)

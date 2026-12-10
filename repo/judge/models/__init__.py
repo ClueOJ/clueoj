@@ -14,7 +14,7 @@ from judge.models.invocation import ProblemInvocation, ProblemInvocationItem, Pr
 from judge.models.notification import Notification, NotificationDispatch
 from judge.models.problem import LanguageLimit, License, Problem, ProblemClarification, ProblemGroup, \
     ProblemTranslation, ProblemType, Solution, SubmissionSourceAccess, TranslatedProblemQuerySet
-from judge.models.problem_data import CHECKERS, ProblemData, ProblemDataManifest, ProblemTestCase, \
+from judge.models.problem_data import CHECKERS, ProblemData, ProblemDataManifest, ProblemTestCase, ProblemTestDataUsage, \
     problem_data_storage, problem_directory_file
 from judge.models.profile import Badge, Organization, OrganizationRequest, Profile, WebAuthnCredential
 from judge.models.runtime import Judge, Language, RuntimeVersion

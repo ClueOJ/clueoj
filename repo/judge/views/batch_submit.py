@@ -7,7 +7,9 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, render
+from django.urls import reverse
 from django.utils import timezone
+from django.utils.translation import gettext as _
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
@@ -44,7 +46,7 @@ def payload(request):
 @require_http_methods(['GET'])
 def index(request):
     return render(request, 'batch-submit.html', {
-        'title': 'Batch submit',
+        'title': _('Tools'),
         'batches': SubmissionBatch.objects.select_related('contest', 'created_by').order_by('-created_at')[:30],
     })
 
@@ -88,7 +90,11 @@ def create(request):
     })
     if batch.created_by_id != request.user.pk or batch.contest_id != contest.pk or batch.expected_count != count:
         raise ValidationError('Mã batch đã được dùng với nội dung khác.')
-    return JsonResponse({'id': str(batch.pk)})
+    return JsonResponse({
+        'id': str(batch.pk),
+        'upload_url': reverse('batch_submit_upload', args=[batch.pk]),
+        'detail_url': reverse('batch_submit_detail', args=[batch.pk]),
+    })
 
 
 @superuser
@@ -149,7 +155,7 @@ def detail(request, batch_id):
             'result': (row.submission.result or row.submission.status) if row.submission_id else '',
         } for row in rows]})
     return render(request, 'batch-submit-detail.html', {
-        'title': 'Batch submit — ' + batch.contest.key, 'batch': batch, 'rows': rows,
+        'title': _('Tools'), 'batch': batch, 'rows': rows,
         'pending': pending, 'ready': len(rows) == batch.expected_count,
     })
 

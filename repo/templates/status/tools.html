@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+
+{% block title_ruler %}{% endblock %}
+
+{% block title_row %}
+    {% set tab = 'tools' %}
+    {% include "status/status-tabs.html" %}
+{% endblock %}
+
+{% block body %}
+    {% set current_tool = request.resolver_match.url_name %}
+    <div role="navigation" aria-label="{{ _('Tools') }}" style="display: flex; flex-wrap: wrap; gap: .8em; margin: 1em 0">
+        {% for route, label in (('batch_submit', _('Batch submit')), ('import_users', _('Import users'))) %}
+            <a class="button" href="{{ url(route) }}"{% if current_tool == route %} aria-current="page"{% endif %}>
+                {% if current_tool == route %}<strong>{{ label }}</strong>{% else %}{{ label }}{% endif %}
+            </a>
+        {% endfor %}
+    </div>
+    {% block tool_content %}{% endblock %}
+{% endblock %}

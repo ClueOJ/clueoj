@@ -1,7 +1,7 @@
-{% extends "base.html" %}
-{% block body %}
+{% extends "status/tools.html" %}
+{% block tool_content %}
 <style>.batch-wrap{max-width:1200px;margin:auto}.batch-wrap td{overflow-wrap:anywhere}.batch-alert{padding:14px;background:#fff4dd;margin:15px 0}.batch-error{color:#b42318}.batch-scroll{overflow:auto}.batch-wrap button{margin:12px 0}</style>
-<div class="batch-wrap"><p><a href="{{ url('batch_submit') }}">← Batch submit</a> · Contest <a href="{{ url('contest_view', batch.contest.key) }}">{{ batch.contest.key }}</a> · Người tạo: {{ batch.created_by.username }}</p>
+<div class="batch-wrap"><p>Contest <a href="{{ url('contest_view', batch.contest.key) }}">{{ batch.contest.key }}</a> · Người tạo: {{ batch.created_by.username }}</p>
 <p>{{ rows|length }} / {{ batch.expected_count }} file đã tải. <span id="batch-progress">{{ pending }} file đang chờ.</span></p>
 {% if not batch.started_at %}<div class="batch-alert" id="batch-preview-note">Đây là bản xem trước; chưa thay đổi lượt thi hoặc nộp bài.
 Chạy batch sẽ <b>thoát contest khác, dừng lượt thi offline và join contest đích</b> cho user có file hợp lệ. Các dòng lỗi sẽ được bỏ qua; quyền và thời gian được kiểm tra lại khi thực sự nộp.
