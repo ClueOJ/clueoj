@@ -12,7 +12,8 @@ from django.core.management.base import CommandError
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
-from judge.models import ExternalProblem, Language, Problem, ProblemData, ProblemTestCase, Submission, SubmissionSource, problem_data_storage
+from judge.models import ExternalProblem, Language, Problem, ProblemData, ProblemTestCase, StorageProblemUsage, \
+    Submission, SubmissionSource, problem_data_storage
 from judge.models.tests.util import create_organization, create_problem, create_user
 from judge.utils.batch_scoring import save_batch_policies
 from judge.utils.polygon_import import import_polygon_package
@@ -284,7 +285,6 @@ class MirrorDataTests(TestCase):
         self.assertEqual(response.status_code, 404)
 
     def test_switch_to_local_retires_foreign_files_and_blocks_stale_r2_entries(self):
-        from judge.models import StorageProblemUsage
         owner = create_user(username='mirror_only_owner', user_permissions=('edit_own_problem',))
         self.mirror.authors.add(owner.profile)
         foreign = io.BytesIO()
@@ -327,8 +327,11 @@ class MirrorDataTests(TestCase):
     def test_r2_archive_download_uses_root_id(self):
         data = ProblemData.objects.get(problem=self.root)
         problem_data_storage.delete(data.zipfile.name)
-        with patch('judge.views.problem_data._storage_projection_ready_for_download', return_value=True), patch(
-                'judge.utils.storage_client.request_download_url', return_value={'url': 'https://example.invalid/test.zip'}) as download:
+        StorageProblemUsage.objects.create(
+            problem=self.root, code=self.root.code, r2_status='READY', downloadable=True,
+        )
+        with patch('judge.utils.storage_client.request_download_url',
+                   return_value={'url': 'https://example.invalid/test.zip'}) as download:
             response = self.client.get(reverse('problem_data_archive', args=[self.mirror.code]))
         self.assertEqual(response.status_code, 302)
         download.assert_called_once_with(str(self.root.pk), path=os.path.basename(data.zipfile.name))
@@ -338,8 +341,11 @@ class MirrorDataTests(TestCase):
         data = ProblemData.objects.get(problem=self.root)
         data.custom_checker.name = self.root.code + '/checker.cpp'
         data.save()
-        with patch('judge.views.problem_data._storage_projection_ready_for_download', return_value=True), patch(
-                'judge.utils.storage_client.request_download_url', return_value={'url': 'https://example.invalid/checker'}) as download:
+        StorageProblemUsage.objects.create(
+            problem=self.root, code=self.root.code, r2_status='READY', downloadable=True,
+        )
+        with patch('judge.utils.storage_client.request_download_url',
+                   return_value={'url': 'https://example.invalid/checker'}) as download:
             response = self.client.get(reverse('problem_data_file', args=[self.mirror.code, 'checker.cpp']))
         self.assertEqual(response.status_code, 302)
         self.assertEqual(download.call_args_list[-1].args, (str(self.root.pk),))
