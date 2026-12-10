@@ -32,7 +32,7 @@ from judge.comments import CommentedDetailView
 from judge.forms import FREE_ORGANIZATION_PLAN_MESSAGE, LanguageLimitFormSet, ProblemCloneForm, ProblemEditForm, \
     ProblemImportPolygonForm, \
     ProblemImportPolygonStatementFormSet, ProblemSubmitForm, ProposeProblemSolutionFormSet
-from judge.models import ContestSubmission, ExamCategory, ExamTag, ExamTagProblemPoint, Judge, Language, LanguageLimit, \
+from judge.models import ContestSubmission, ExamCategory, ExamTag, ExamTagProblemPoint, Language, LanguageLimit, \
     Problem, ProblemGroup, ProblemTranslation, ProblemType, RuntimeVersion, Solution, Submission, SubmissionSource
 from judge.tasks import on_new_problem
 from judge.template_context import misc_config
@@ -259,8 +259,8 @@ class ProblemDetail(ProblemMixin, SolvedProblemMixin, CommentedDetailView):
                                                   get_contest_submission_count(self.object, user.profile,
                                                                                user.profile.current_contest.virtual), 0)
 
-        target = self.object.mirror_root if self.object.is_mirror and self.object.mirror_root else self.object
-        context['available_judges'] = Judge.objects.filter(online=True, problems=target)
+        if self.object.is_editable_by(user) and not self.object.has_external_problem:
+            context['available_judges'] = self.object.available_judges
         context['show_languages'] = self.object.allowed_languages.count() != Language.objects.count()
         context['has_pdf_render'] = PDF_RENDERING_ENABLED
         context['completed_problem_ids'] = self.get_completed_problems()
@@ -782,15 +782,17 @@ class ProblemSubmit(LoginRequiredMixin, ProblemMixin, TitleMixin, SingleObjectFo
                 data['language'] = str(self.get_external_mapping_language(mapping).id)
             kwargs['data'] = data
 
-        target = self.object.mirror_root if self.object.is_mirror and self.object.mirror_root else self.object
-        if self.has_external_problem():
-            kwargs['judge_choices'] = ()
-        elif self.object.is_editable_by(self.request.user):
-            kwargs['judge_choices'] = tuple(
-                Judge.objects.filter(online=True, problems=target).values_list('name', 'name'),
-            )
-        else:
-            kwargs['judge_choices'] = ()
+        if not self.has_external_problem() and self.object.is_editable_by(self.request.user):
+            judges = self.object.available_judges
+            if self.contest_problem is not None:
+                participation = self.request.profile.current_contest
+                judges = judges.exclude(pk__in=participation.submission_banned_judges)
+            judges = list(judges.prefetch_related(Prefetch('runtimes', Language.objects.only('pk'))))
+            kwargs['judge_choices'] = [(judge.name, judge.name) for judge in judges]
+            kwargs['remote_judge_languages'] = {
+                judge.name: [language.pk for language in judge.runtimes.all()]
+                for judge in judges if judge.is_remote
+            }
 
         return kwargs
 

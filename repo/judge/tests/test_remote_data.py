@@ -275,6 +275,34 @@ class RemoteRoutingAndEndpointTests(RemoteFixtures, TestCase):
         self.handler_instance.capabilities = set()
         self.assertFalse(self.handler_instance.can_judge(self.root.code, Language.get_python3().key))
 
+    def test_bridge_publishes_capability_for_the_active_connection(self):
+        handler = self.handler_instance
+        handler.client_address = ('127.0.0.1', 12345)
+        handler._connected()
+        self.remote.refresh_from_db()
+        self.assertTrue(self.remote.supports_remote_data)
+        handler._disconnected()
+        self.remote.refresh_from_db()
+        self.assertFalse(self.remote.online)
+        self.assertFalse(self.remote.supports_remote_data)
+        handler.capabilities = set()
+        handler._connected()
+        self.remote.refresh_from_db()
+        self.assertTrue(self.remote.online)
+        self.assertFalse(self.remote.supports_remote_data)
+
+    def test_old_disconnect_preserves_reconnected_remote_capability(self):
+        old = self.handler_instance
+        old.client_address = ('127.0.0.1', 12345)
+        old._connected()
+        new = self.handler(self.remote)
+        new.client_address = ('127.0.0.1', 12346)
+        new._connected()
+        old._disconnected()
+        self.remote.refresh_from_db()
+        self.assertTrue(self.remote.online)
+        self.assertTrue(self.remote.supports_remote_data)
+
     def test_old_ready_hash_and_unlocked_target_are_not_eligible(self):
         ProblemDataManifest.objects.filter(pk=self.data.pk).update(ready_sha256='older')
         self.assertFalse(self.handler_instance.can_judge(self.root.code, Language.get_python3().key))

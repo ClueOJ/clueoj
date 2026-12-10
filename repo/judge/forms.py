@@ -372,14 +372,19 @@ class ProblemSubmitForm(ModelForm):
 
     def clean(self):
         cleaned_data = super(ProblemSubmitForm, self).clean()
+        language = cleaned_data.get('language')
+        remote_languages = self.remote_judge_languages.get(cleaned_data.get('judge'))
+        if language is not None and remote_languages is not None and language.pk not in remote_languages:
+            self.add_error('judge', _('The selected judge does not support this language.'))
         self.check_submission()
         return cleaned_data
 
     def check_submission(self):
         source = self.cleaned_data.get('source', '')
         content = self.files.get('submission_file', None)
-        language = self.cleaned_data.get('language', None)
-        lang_obj = Language.objects.get(name=language)
+        lang_obj = self.cleaned_data.get('language')
+        if lang_obj is None:
+            return
 
         if (source != '' and content is not None) or (source == '' and content is None) or \
                 (source != '' and lang_obj.file_only) or (content == '' and not lang_obj.file_only):
@@ -392,7 +397,7 @@ class ProblemSubmitForm(ModelForm):
             if ext.lower() != lang_obj.extension.lower():
                 raise forms.ValidationError(_('Wrong file type for language %(lang)s, expected %(lang_ext)s'
                                               ', found %(ext)s')
-                                            % {'lang': language, 'lang_ext': lang_obj.extension, 'ext': ext})
+                                            % {'lang': lang_obj, 'lang_ext': lang_obj.extension, 'ext': ext})
 
             elif content.size > max_file_size:
                 raise forms.ValidationError(_('File size is too big! Maximum file size is %s')
@@ -410,8 +415,9 @@ class ProblemSubmitForm(ModelForm):
                 except (zipfile.BadZipFile, KeyError):
                     pass
 
-    def __init__(self, *args, judge_choices=(), **kwargs):
+    def __init__(self, *args, judge_choices=(), remote_judge_languages=None, **kwargs):
         super(ProblemSubmitForm, self).__init__(*args, **kwargs)
+        self.remote_judge_languages = remote_judge_languages or {}
         self.fields['language'].empty_label = None
         self.fields['language'].label_from_instance = attrgetter('display_name')
         self.fields['language'].queryset = Language.objects.filter(judges__online=True).distinct()

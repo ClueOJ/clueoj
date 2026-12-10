@@ -15,7 +15,7 @@ logger = logging.getLogger('judge.bridge')
 
 
 def reset_judges():
-    Judge.objects.update(online=False, ping=None, load=None)
+    Judge.objects.update(online=False, supports_remote_data=False, ping=None, load=None)
 
 
 def judge_daemon():

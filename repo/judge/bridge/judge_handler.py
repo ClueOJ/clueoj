@@ -22,7 +22,7 @@ from judge.models import Judge, Language, LanguageLimit, Problem, Profile, \
 from judge.utils.batch_scoring import finalize_batch_results, scaled_score, scoring_snapshot
 from judge.utils.judging_usage import PendingJudgingUsage
 from judge.utils.manual_subtasks import validate_manual_files
-from judge.utils.remote_data import CAPABILITY, TICKET_SALT, remote_ready
+from judge.utils.remote_data import CAPABILITY, TICKET_SALT, remote_manifest_for_problem, remote_ready
 from judge.utils.streaks import record_terminal_update
 from judge.utils.url import get_absolute_submission_file_url
 
@@ -148,10 +148,12 @@ class JudgeHandler(ZlibPacketHandler):
 
         return True
 
+    @db.transaction.atomic
     def _connected(self):
-        judge = self.judge = Judge.objects.get(name=self.name)
+        judge = self.judge = Judge.objects.select_for_update().get(name=self.name)
         judge.start_time = timezone.now()
         judge.online = True
+        judge.supports_remote_data = CAPABILITY in self.capabilities
         judge.problems.set(Problem.objects.filter(code__in=list(self.problems.keys())))
         judge.runtimes.set(Language.objects.filter(key__in=list(self.executors.keys())))
 
@@ -168,14 +170,16 @@ class JudgeHandler(ZlibPacketHandler):
             ]
         RuntimeVersion.objects.bulk_create(versions)
         judge.last_ip = self.client_address[0]
-        judge.save(update_fields=['start_time', 'online', 'last_ip'])
+        judge.save(update_fields=['start_time', 'online', 'last_ip', 'supports_remote_data'])
         self.judge_address = '[%s]:%s' % (self.client_address[0], self.client_address[1])
         json_log.info(self._make_json_log(action='auth', info='judge successfully authenticated',
                                           executors=list(self.executors.keys())))
 
+    @db.transaction.atomic
     def _disconnected(self):
-        Judge.objects.filter(id=self.judge.id).update(online=False)
-        RuntimeVersion.objects.filter(judge=self.judge).delete()
+        connection = Judge.objects.filter(id=self.judge.id, start_time=self.judge.start_time)
+        if connection.update(online=False, supports_remote_data=False):
+            RuntimeVersion.objects.filter(judge=self.judge).delete()
 
     def _update_ping(self):
         try:
@@ -232,24 +236,17 @@ class JudgeHandler(ZlibPacketHandler):
                     # direct dispatch; only actual local data permits a local run.
                     return _problem_data_local_usable(root)
             return True
-        if (not getattr(settings, 'REMOTE_JUDGING_ENABLED', False) or
-                not getattr(settings, 'REMOTE_JUDGE_DATA_URL', '') or
-                CAPABILITY not in getattr(self, 'capabilities', ()) or
+        if (CAPABILITY not in getattr(self, 'capabilities', ()) or
                 time.monotonic() < getattr(self, '_remote_retry_after', 0)):
             return False
         if submission_id is not None:
             # The queue carries the root code; also check the original problem.
             submitted = (Submission.objects.select_related('problem', 'problem__mirror_of')
                          .filter(pk=submission_id).first())
-            if not submitted or submitted.problem.is_manually_managed or not submitted.problem.is_locked:
-                return False
-            root = submitted.problem.mirror_of if submitted.problem.mirror_of_id else submitted.problem
+            original = submitted.problem if submitted else None
         else:
-            root = Problem.objects.select_related('mirror_of').filter(code=problem).first()
-            if root is None or root.is_manually_managed or not root.is_locked:
-                return False
-            root = root.mirror_of if root.mirror_of_id else root
-        return remote_ready(root) is not None
+            original = Problem.objects.select_related('mirror_of').filter(code=problem).first()
+        return original is not None and remote_manifest_for_problem(original) is not None
 
     def can_judge(self, problem, executor, judge_id=None, submission_id=None):
         can_fetch = (CAPABILITY in getattr(self, 'capabilities', ()) and

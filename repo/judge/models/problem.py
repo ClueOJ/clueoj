@@ -18,7 +18,7 @@ from django.utils.translation import gettext_lazy as _
 from judge.fulltext import SearchQuerySet
 from judge.models.problem_data import LockedTestDataQuerySet, problem_data_storage
 from judge.models.profile import Organization, Profile
-from judge.models.runtime import Language
+from judge.models.runtime import Judge, Language
 from judge.user_translations import gettext as user_gettext
 from judge.utils.url import get_absolute_pdf_url
 
@@ -558,10 +558,21 @@ class Problem(models.Model):
     def usable_common_names(self):
         return set(self.usable_languages.values_list('common_name', flat=True))
 
+    @cached_property
+    def available_judges(self):
+        from judge.utils.remote_data import remote_manifest_for_problem
+
+        target = self.mirror_root if self.is_mirror and self.mirror_root_id else self
+        local_judges = target.judges.filter(online=True, is_remote=False)
+        if remote_manifest_for_problem(self) is None:
+            return local_judges
+        remote_judges = Judge.objects.filter(online=True, is_remote=True, is_disabled=False, supports_remote_data=True,
+                                             runtimes__in=self.allowed_languages.all())
+        return Judge.objects.filter(Q(pk__in=local_judges) | Q(pk__in=remote_judges))
+
     @property
     def usable_languages(self):
-        target = self.mirror_root if self.is_mirror and self.mirror_root else self
-        langs = self.allowed_languages.filter(judges__in=target.judges.filter(online=True)).distinct()
+        langs = self.allowed_languages.filter(judges__in=self.available_judges).distinct()
         if not langs:
             # No online judge is explicitly assigned to this problem. If it
             # has an R2 READY snapshot the data can be restored on demand to
@@ -571,6 +582,7 @@ class Problem(models.Model):
             # problems from judge.problems on re-scan, breaking the
             # chicken-and-egg cycle (can't submit → can't trigger restore).
             from judge.models.storage import StorageProblemUsage
+            target = self.mirror_root if self.is_mirror and self.mirror_root_id else self
             usage = StorageProblemUsage.objects.filter(problem_id=target.pk).first()
             if usage and (usage.r2_status or '').upper() == 'READY':
                 langs = self.allowed_languages.filter(judges__online=True).distinct()
