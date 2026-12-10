@@ -1,8 +1,8 @@
 from collections import defaultdict
 from functools import partial
 
-from django.http import HttpResponseBadRequest
-from django.shortcuts import render
+from django.http import Http404, HttpResponseBadRequest
+from django.shortcuts import redirect, render
 from django.utils.translation import gettext as _
 from packaging import version
 
@@ -35,6 +35,12 @@ def status_oj(request):
     return render(request, 'status/oj-status.html', {
         'title': _('OJ Status'),
     })
+
+
+def admin_tools(request):
+    if not request.user.is_superuser:
+        raise Http404()
+    return redirect('batch_submit')
 
 
 def status_table(request):

@@ -1,5 +1,5 @@
-{% extends "base.html" %}
-{% block body %}
+{% extends "status/tools.html" %}
+{% block tool_content %}
 <style>
 .batch-panel {max-width:1100px;margin:auto}.batch-controls {display:flex;gap:18px;flex-wrap:wrap;align-items:end;margin:20px 0}.batch-controls label {display:grid;gap:8px}.batch-note {padding:14px;background:#edf5fd;border-left:4px solid #428bca;margin:15px 0}.batch-error {color:#b42318;white-space:pre-wrap}.batch-panel td select {max-width:500px;width:100%}.batch-panel button {margin:12px 0}.batch-panel td {overflow-wrap:anywhere}
 </style>
@@ -115,10 +115,10 @@ Tên file được chuyển thành chữ thường rồi gộp để gán bài c
                     if(source.length>65536) throw new Error(file.webkitRelativePath+': mã nguồn quá dài.');
                     return {path:normalizedPath(file),source,problem:assignments.get(filename(file))};
                 }));
-                await api('/batch-submit/'+batch.id+'/upload/',{items});
+                await api(batch.upload_url,{items});
                 $('batch-status').textContent='Đã kiểm tra '+Math.min(offset+5,selected.length)+' / '+selected.length+' file…';
             }
-            location.href='/batch-submit/'+batch.id+'/';
+            location.href=batch.detail_url;
         } catch(error){
             $('batch-error').textContent=error.message+' Chưa có bài nào được nộp. Có thể chọn lại và tạo bản xem trước mới.';
             busy=false; $('batch-verify').disabled=false; $('batch-contest').disabled=false; $('batch-folder').disabled=false; $('batch-preview').disabled=false;

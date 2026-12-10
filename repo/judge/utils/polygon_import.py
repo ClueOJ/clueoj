@@ -18,8 +18,8 @@ from django.db import transaction
 from django.utils import timezone
 from lxml import etree as ET
 
-from judge.models import Language, Problem, ProblemData, ProblemGroup, ProblemTestCase, ProblemTranslation, \
-    ProblemType, Profile, Solution
+from judge.models import Language, Problem, ProblemData, ProblemGroup, ProblemTestCase, ProblemTestDataUsage, \
+    ProblemTranslation, ProblemType, Profile, Solution
 from judge.utils.problem_data import ProblemDataCompiler
 from judge.utils.zipfiles import open_zipfile_for_write
 from judge.views.widgets import django_uploader
@@ -978,8 +978,11 @@ def import_polygon_package(package, *, problem_code, **kwargs):
                     raise CommandError(data.feedback if data and data.feedback else
                                        'Define valid test cases before applying the test data.')
                 from judge.utils.remote_data import publish_manifest
+                from judge.utils.problem_test_data_usage import save_test_data_usage
                 with problem_data_lock('problem:%s' % problem.pk, timeout=0):
-                    publish_manifest(problem)
+                    manifest = publish_manifest(problem)
+                    if not save_test_data_usage(problem, data, manifest):
+                        ProblemTestDataUsage.objects.filter(problem=problem).delete()
                 Problem.objects.filter(pk=problem.pk).update(is_locked=True)
                 problem.is_locked = True
                 return problem

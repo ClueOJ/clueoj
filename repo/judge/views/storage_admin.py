@@ -9,11 +9,11 @@ from django.http import Http404, HttpResponseRedirect
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
-from django.views.generic import ListView, TemplateView
+from django.views.generic import ListView
 
 from judge.models import ProblemData
 from judge.models.storage import (
-    StorageEvictionRule, StorageOrganizationUsage, StorageProblemUsage,
+    StorageEvictionRule, StorageProblemUsage,
     StorageSystemStatus,
 )
 from judge.tasks.storage import (
@@ -79,7 +79,7 @@ def _live_summary_value(live_summary, key, fallback):
 class StorageAdminOverview(LoginRequiredMixin, DiggPaginatorMixin, TitleMixin, ListView):
     """System-wide storage overview for superusers.
 
-    Shows global accounting, volume health, organization rollups, the admin
+    Shows global accounting, volume health, the admin
     clear-rule table, per-problem clear actions, and the recent eviction log.
     """
     template_name = 'status/storage-admin.html'
@@ -356,7 +356,6 @@ class StorageAdminOverview(LoginRequiredMixin, DiggPaginatorMixin, TitleMixin, L
             rows.append({
                 'external_id': item.get('external_id'),
                 'code': item.get('code'),
-                'owner_organization': item.get('owner_organization') or '',
                 'observed_at': observed,
             })
         return {'rows': rows, 'next_cursor': next_cursor, 'has_more': has_more}
@@ -570,18 +569,6 @@ class StorageAdminOverview(LoginRequiredMixin, DiggPaginatorMixin, TitleMixin, L
             missing_backup_count = max(0, (total_problem_count or 0) - (r2_problem_count or 0))
             volume_total = status.volume_total_bytes or 0
             volume_used = max(0, volume_total - (status.volume_free_bytes or 0))
-            org_rows = [
-                {
-                    'organization': row.organization,
-                    'problem_count': row.problem_count,
-                    'logical_label': _format_bytes(row.total_logical_bytes),
-                    'allocated_label': _format_bytes(row.total_allocated_bytes),
-                }
-                for row in (
-                    StorageOrganizationUsage.objects.select_related('organization')
-                    .order_by('-total_allocated_bytes')[:20]
-                )
-            ]
             context_data.update({
                 'total_problem_count': total_problem_count,
                 'missing_backup_count': missing_backup_count,
@@ -592,7 +579,6 @@ class StorageAdminOverview(LoginRequiredMixin, DiggPaginatorMixin, TitleMixin, L
                 'volume_total_label': _format_bytes(volume_total),
                 'volume_used_label': _format_bytes(volume_used),
                 'volume_percent': int(volume_used * 100 / volume_total) if volume_total else 0,
-                'org_rows': org_rows,
             })
         elif section == 'rules':
             rules = self._rules_with_counts()
@@ -620,64 +606,4 @@ class StorageAdminOverview(LoginRequiredMixin, DiggPaginatorMixin, TitleMixin, L
         elif section == 'logs':
             context_data['logs'] = self._app_logs()
         context.update(context_data)
-        return context
-
-
-class StorageAdminOrganizations(LoginRequiredMixin, TitleMixin, TemplateView):
-    """Per-organization storage usage statistics for superusers."""
-    template_name = 'status/storage-admin-orgs.html'
-    title = _('Organization storage')
-
-    def dispatch(self, request, *args, **kwargs):
-        if not request.user.is_superuser:
-            raise Http404()
-        return super(StorageAdminOrganizations, self).dispatch(request, *args, **kwargs)
-
-    def get_context_data(self, **kwargs):
-        context = super(StorageAdminOrganizations, self).get_context_data(**kwargs)
-        usages = list(
-            StorageOrganizationUsage.objects
-            .filter(problem_count__gt=0)
-            .select_related('organization')
-            .order_by('-total_allocated_bytes')
-        )
-        org_rows = [
-            {
-                'organization': row.organization,
-                'problem_count': row.problem_count,
-                'file_count': row.total_file_count,
-                'logical_label': _format_bytes(row.total_logical_bytes),
-                'allocated_label': _format_bytes(row.total_allocated_bytes),
-                'archive_label': _format_bytes(row.total_archive_bytes),
-                'orphan_label': _format_bytes(row.orphan_bytes),
-                'observed_at': row.observed_at,
-            }
-            for row in usages
-        ]
-        unassigned = StorageProblemUsage.objects.filter(
-            catalog_state='present', owner_organization_id__isnull=True,
-        ).aggregate(
-            count=Count('pk'),
-            allocated=Sum('allocated_bytes'),
-            logical=Sum('logical_bytes'),
-        )
-        totals = StorageOrganizationUsage.objects.filter(problem_count__gt=0).aggregate(
-            problems=Sum('problem_count'),
-            logical=Sum('total_logical_bytes'),
-            allocated=Sum('total_allocated_bytes'),
-            archive=Sum('total_archive_bytes'),
-        )
-        context.update({
-            'title': _('Organization storage'),
-            'content_title': _('Organization storage'),
-            'org_rows': org_rows,
-            'org_count': len(org_rows),
-            'total_problems': totals['problems'] or 0,
-            'total_logical_label': _format_bytes(totals['logical']),
-            'total_allocated_label': _format_bytes(totals['allocated']),
-            'total_archive_label': _format_bytes(totals['archive']),
-            'unassigned_problems': unassigned['count'] or 0,
-            'unassigned_allocated_label': _format_bytes(unassigned['allocated']),
-            'format_bytes': _format_bytes,
-        })
         return context

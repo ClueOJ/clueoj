@@ -12,7 +12,8 @@ test execution seconds, attempt count, and rejudge count. Organization key 0 mea
 unowned. There is no attempt ledger or per-problem/test history for statistics.
 Hours equal test execution seconds / 3,600. There is no billing, quota, or blocking.
 
-When a judge acknowledges an attempt, the bridge snapshots its problem owner and
+When a judge acknowledges an attempt, the bridge records the attached organization
+with the lowest ID (or key 0 when none is attached) and the
 start date in memory. The rejudge flag comes from `Submission.rejudged_date`, set
 by the existing dispatch path. During grading, statistics accumulate only in RAM.
 A last-position marker ignores replayed test positions; the TCP judge protocol
@@ -27,7 +28,7 @@ and uncertain writes are not retried.
 
 Dates use `JUDGING_USAGE_TIME_ZONE`, falling back to `DEFAULT_USER_TIME_ZONE`
 (`Asia/Ho_Chi_Minh` locally). The entire attempt belongs to its start date and its
-initial problem owner. External judges are excluded. Existing submission, source,
+organization recorded at that time. External judges are excluded. Existing submission, source,
 and test-case result storage is independent of this feature.
 
 ## Migrations and deployment

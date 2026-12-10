@@ -315,39 +315,6 @@
             </div>
         </div>
 
-        {% if org_rows %}
-            <div class="sidebox">
-                <h3>{{ _('Organizations') }} <i class="fa fa-users"></i></h3>
-                <div class="sidebox-content">
-                    <div class="h-scrollable-table">
-                        <table class="table striped admin-storage-table">
-                            <thead>
-                                <tr>
-                                    <th class="col-left">{{ _('Organization') }}</th>
-                                    <th class="col-right">{{ _('Problems') }}</th>
-                                    <th class="col-right">{{ _('Logical') }}</th>
-                                    <th class="col-right">{{ _('Allocated') }}</th>
-
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {% for row in org_rows %}
-                                    <tr>
-                                        <td class="col-left"><a href="{{ url('organization_home', row.organization.slug) }}">{{ row.organization.name }}</a></td>
-                                        <td class="col-right">{{ row.problem_count }}</td>
-                                        <td class="col-right">{{ row.logical_label }}</td>
-                                        <td class="col-right">{{ row.allocated_label }}</td>
-                                    </tr>
-                                {% endfor %}
-                            </tbody>
-                        </table>
-                    </div>
-                    <div class="admin-storage-note">
-                        <a href="{{ url('status_storage_orgs') }}">{{ _('Full per-organization statistics') }} →</a>
-                    </div>
-                </div>
-            </div>
-        {% endif %}
     {% elif section == 'rules' %}
         <div class="sidebox">
             <h3>{{ _('Local clear rules') }} <i class="fa fa-broom"></i></h3>
@@ -699,7 +666,6 @@
                             <tr>
                                 <th class="col-left">{{ _('Code') }}</th>
                                 <th>{{ _('External ID') }}</th>
-                                <th class="col-left">{{ _('Organization') }}</th>
                                 <th>{{ _('Deleted at') }}{{ info_tip(_('Time the storage app recorded the delete tombstone; R2 objects remain until retention collects them.')) }}</th>
                             </tr>
                         </thead>
@@ -708,11 +674,10 @@
                                 <tr>
                                     <td class="col-left"><span class="font-mono">{{ row.code }}</span></td>
                                     <td>{{ row.external_id }}</td>
-                                    <td class="col-left">{{ row.owner_organization }}</td>
                                     <td>{{ row.observed_at|date(_('M j, Y, G:i')) if row.observed_at else '-' }}</td>
                                 </tr>
                             {% else %}
-                                <tr><td colspan="4" class="empty">{{ _('No deleted problems.') }}</td></tr>
+                                <tr><td colspan="3" class="empty">{{ _('No deleted problems.') }}</td></tr>
                             {% endfor %}
                         </tbody>
                     </table>

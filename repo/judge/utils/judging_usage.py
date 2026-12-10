@@ -7,6 +7,7 @@ from django.db.models import F
 from django.utils import timezone
 
 from judge.models import JudgingUsageDaily, Submission
+from judge.utils.problem_organization import problem_organization
 
 
 def accounting_timezone():
@@ -33,12 +34,13 @@ class PendingJudgingUsage:
 
     @classmethod
     def for_submission(cls, submission_id):
-        row = Submission.objects.values(
-            'problem__storage_owner_organization_id', 'problem__storage_owner_organization__name',
-            'rejudged_date',
+        row = Submission.objects.annotate(
+            organization_id=problem_organization('problem_id'),
+            organization_name=problem_organization('problem_id', 'organization__name'),
+        ).values(
+            'organization_id', 'organization_name', 'rejudged_date',
         ).get(pk=submission_id)
-        return cls(row['problem__storage_owner_organization_id'] or 0,
-                   row['problem__storage_owner_organization__name'] or '',
+        return cls(row['organization_id'] or 0, row['organization_name'] or '',
                    timezone.localtime(timezone.now(), accounting_timezone()).date(),
                    row['rejudged_date'] is not None)
 

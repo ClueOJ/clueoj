@@ -155,7 +155,7 @@
                         </div>
                         {% if request.user.is_superuser %}
                             <div>
-                                <a href="{{ url('organization_storage', organization.slug) }}">{{ _('Storage usage') }}</a>
+                                <a href="{{ url('organization_test_data_usage', organization.slug) }}">{{ _('Test data') }}</a>
                             </div>
                             <div>
                                 <a href="{{ url('organization_judging_usage', organization.slug) }}">{{ _('Judging resources') }}</a>

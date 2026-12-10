@@ -14,7 +14,7 @@ from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from judge.models import Problem, ProblemData, Submission, problem_data_storage
+from judge.models import Problem, ProblemData, ProblemTestCase, ProblemTestDataUsage, Submission, problem_data_storage
 from judge.models.runtime import Language
 from judge.models.tests.util import create_problem, create_organization, create_user
 from judge.models.storage import StorageProblemUsage, StorageOrganizationUsage, StorageSystemStatus, \
@@ -957,21 +957,28 @@ class StorageEvictionRulesTaskTestCase(TestCase):
         mock_sync.assert_called_once_with('admin-1')
 
 
-class ProblemStorageOwnerTestCase(TestCase):
+class ProblemStorageOrganizationTestCase(TestCase):
     @classmethod
     def setUpTestData(cls):
         cls.org = create_organization('OwnerOrg', slug='ownerorg')
         cls.problem = create_problem('owner_prob')
 
-    def test_storage_owner_organization_field_exists(self):
-        self.assertTrue(hasattr(self.problem, 'storage_owner_organization'))
-        self.assertIsNone(self.problem.storage_owner_organization)
+    @override_settings(STORAGE_CATALOG_SYNC_ENABLED=True)
+    @patch('judge.utils.storage_client.notify_problem_dirty')
+    def test_catalog_uses_lowest_attached_organization_and_syncs_changes(self, notify):
+        from judge.utils.storage_client import problem_catalog_payload
 
-    def test_set_storage_owner(self):
-        self.problem.storage_owner_organization = self.org
-        self.problem.save()
-        self.problem.refresh_from_db()
-        self.assertEqual(self.problem.storage_owner_organization, self.org)
+        other = create_organization('OtherOrg', slug='otherorg')
+        self.assertIsNone(problem_catalog_payload(self.problem)['owner_organization_id'])
+        with self.captureOnCommitCallbacks(execute=True):
+            self.problem.organizations.add(other, self.org)
+        self.assertEqual(notify.call_args.kwargs['catalog']['owner_organization_id'], self.org.pk)
+        with self.captureOnCommitCallbacks(execute=True):
+            self.problem.organizations.remove(self.org)
+        self.assertEqual(notify.call_args.kwargs['catalog']['owner_organization_id'], other.pk)
+        with self.captureOnCommitCallbacks(execute=True):
+            self.problem.organizations.clear()
+        self.assertIsNone(notify.call_args.kwargs['catalog']['owner_organization_id'])
 
 
 class ProblemDataAtomicStorageTestCase(TestCase):
@@ -1023,8 +1030,6 @@ class StorageDownloadAndUiTestCase(TestCase):
         self.org = create_organization('Download Org', slug='download-org', admins=['download_admin'])
         self.problem = create_problem('download_prob', authors=['download_admin'])
         self.problem.organizations.add(self.org)
-        self.problem.storage_owner_organization = self.org
-        self.problem.save()
 
     @override_settings(STORAGE_DIRECT_DOWNLOAD_ENABLED=True, STORAGE_SERVICE_TOKEN='token')
     @patch('judge.utils.storage_client.request_download_url')
@@ -1137,7 +1142,7 @@ class StorageDownloadAndUiTestCase(TestCase):
                 mock_download.assert_not_called()
 
     @patch('judge.utils.storage_client.get_organization_usage', return_value=None)
-    def test_owner_accounting_and_ui(self, _mock_org_usage):
+    def test_organization_test_data_uses_applied_statistics(self, _mock_org_usage):
         from judge.tasks.storage import _rebuild_organization_usage
 
         StorageProblemUsage.objects.create(
@@ -1154,14 +1159,15 @@ class StorageDownloadAndUiTestCase(TestCase):
             stale=False,
         )
         _rebuild_organization_usage()
+        ProblemTestDataUsage.objects.create(problem=self.problem, size_bytes=2048)
         self.client.force_login(self.user)
 
         response = self.client.get(reverse('organization_storage', args=[self.org.slug]))
 
-        self.assertContains(response, 'Storage overview', msg_prefix=response.content.decode())
+        self.assertContains(response, 'Test data by organization', msg_prefix=response.content.decode())
         self.assertContains(response, self.problem.code)
-        self.assertContains(response, '4.0 KB')
-        self.assertContains(response, '8.0 KB')
+        self.assertContains(response, '2.0 KiB')
+        self.assertNotContains(response, '8.0 KB')
 
     @patch('judge.utils.storage_client.get_organization_usage', return_value=None)
     def test_organization_storage_is_superusers_only(self, _mock_org_usage):
@@ -1572,31 +1578,35 @@ class StorageAdminViewTestCase(TestCase):
         self.client.force_login(self.superuser)
         response = self.client.get(url)
         self.assertEqual(response.status_code, 200, response.content.decode())
-        self.assertContains(response, 'Per-organization usage')
+        self.assertContains(response, 'Test data by organization')
+        mock_get.assert_not_called()
 
     @patch('judge.utils.storage_client.requests.get')
-    def test_orgs_page_shows_usage_totals(self, mock_get):
-        from judge.models.storage import StorageOrganizationUsage
-
-        mock_get.return_value = MagicMock(
-            status_code=200,
-            **{'json.return_value': {'items': [], 'next_cursor': None, 'has_more': False, 'schema_version': 1}},
-        )
+    def test_orgs_page_attributes_tests_once_and_mirror_has_zero_bytes(self, mock_get):
         org = create_organization('UsageOrg', slug='usageorg')
-        usage = StorageOrganizationUsage.objects.create(
-            organization=org, problem_count=3, total_allocated_bytes=10 * 1024 ** 3,
-            total_logical_bytes=9 * 1024 ** 3, quota_bytes=50 * 1024 ** 3, stale=False,
-        )
+        other = create_organization('Other Usage', slug='other-usage')
+        root = create_problem('usage_root')
+        root.organizations.add(other, org)
+        own_mirror = create_problem('org_usage_mirror', mirror_of=root)
+        own_mirror.organizations.add(org)
+        shared_mirror = create_problem('shared_usage_mirror', mirror_of=root)
+        shared_mirror.organizations.add(other)
+        ProblemTestCase.objects.bulk_create([
+            ProblemTestCase(dataset=root, order=i, type='C', is_pretest=False) for i in range(31)
+        ])
+        ProblemTestCase.objects.create(dataset=root, order=31, type='E', is_pretest=False)
+        ProblemTestDataUsage.objects.create(problem=root, size_bytes=10 * 1024 ** 3)
         self.client.force_login(self.superuser)
-        response = self.client.get(reverse('status_storage_orgs'))
+        response = self.client.get(reverse('status_test_data_usage'))
         self.assertContains(response, 'UsageOrg')
-        self.assertContains(response, '10.0 GB')
-        self.assertContains(response, '9.0 GB')
-        # the trend sparkline column is gone
-        self.assertNotIn('polyline', response.content.decode())
-        self.assertNotIn('Xu hướng (logic)', response.content.decode())
-        # quota and stale columns are gone
-        self.assertNotIn('Hạn mức', response.content.decode())
+        self.assertContains(response, '10.0 GiB')
+        rows = {row['organization'].pk: row for row in response.context_data['organizations'] if row['organization']}
+        self.assertEqual((rows[org.pk]['problems'], rows[org.pk]['tests']), (2, 31))
+        self.assertEqual((rows[other.pk]['problems'], rows[other.pk]['tests'], rows[other.pk]['size']), (1, 31, 0))
+        response = self.client.get(reverse('organization_test_data_usage', args=[other.slug]))
+        self.assertContains(response, shared_mirror.code)
+        self.assertEqual(response.context_data['page'].object_list[0].reported_size_bytes, 0)
+        mock_get.assert_not_called()
 
     @patch('judge.utils.storage_client.requests.get')
     def test_overview_shows_live_r2_snapshots_and_local_folder_totals(self, mock_get):
@@ -1648,6 +1658,7 @@ class StorageAdminViewTestCase(TestCase):
         self.assertContains(response, '1 / 2')
         self.assertContains(response, '4.0 MB')
         self.assertContains(response, 'problem folders measured on ClueOJ')
+        self.assertNotContains(response, 'TotalsOrg')
         self.assertNotIn('Quota', body)
         self.assertNotIn('>Stale<', body)
 

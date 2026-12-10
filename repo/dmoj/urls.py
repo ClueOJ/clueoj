@@ -19,7 +19,7 @@ from judge.views import TitledTemplateView, api, blog, comment, contests, exams,
     mailgun, organization, preview, problem, problem_manage, ranked_submission, register, resolver, stats, status, \
     storage_admin, submission, tasks, ticket, two_factor, user, widgets
 from judge.views import batch_submit, conservative, exam_offline, import_users, invocations, notification, \
-    organization_notifications
+    organization_notifications, problem_test_data_usage
 from judge.views.problem_data import ProblemDataView, ProblemSubmissionDiff, \
     problem_data_archive, problem_data_file, problem_init_view, search_external_problems, verify_external_problem
 from judge.views.register import ActivationView, RegistrationView
@@ -107,13 +107,10 @@ def paged_list_view(view, name):
 
 urlpatterns = [
     path('judge/remote-data/', remote_data, name='remote_judge_data'),
-    path('batch-submit/', batch_submit.index, name='batch_submit'),
-    path('batch-submit/problems/', batch_submit.problems, name='batch_submit_problems'),
-    path('batch-submit/create/', batch_submit.create, name='batch_submit_create'),
-    path('batch-submit/<uuid:batch_id>/', batch_submit.detail, name='batch_submit_detail'),
-    path('batch-submit/<uuid:batch_id>/upload/', batch_submit.upload, name='batch_submit_upload'),
-    path('batch-submit/<uuid:batch_id>/start/', batch_submit.start, name='batch_submit_start'),
-    path('import-users/', import_users.index, name='import_users'),
+    path('batch-submit/', RedirectView.as_view(pattern_name='admin_tools')),
+    path('import-users/', RedirectView.as_view(
+        pattern_name='import_users', query_string=True, http_method_names=['get', 'head'],
+    )),
 
     path('', blog.HomePage.as_view(title=_('Home')), kwargs={'page': 1}, name='home'),
     path('500/', exception),
@@ -338,7 +335,8 @@ urlpatterns = [
         path('/kick', organization.KickUserWidgetView.as_view(), name='organization_user_kick'),
         path('/problems/', organization.ProblemListOrganization.as_view(), name='problem_list_organization'),
         path('/judging-usage/', judging_usage.judging_usage, name='organization_judging_usage'),
-        path('/storage/', organization.OrganizationStorage.as_view(), name='organization_storage'),
+        path('/test-data/', problem_test_data_usage.TestDataUsage.as_view(), name='organization_test_data_usage'),
+        path('/storage/', problem_test_data_usage.TestDataUsage.as_view(), name='organization_storage'),
         path('/contests/', organization.ContestListOrganization.as_view(), name='contest_list_organization'),
         path('/submissions/',
              paged_list_view(organization.SubmissionListOrganization, 'submission_list_organization')),
@@ -370,9 +368,22 @@ urlpatterns = [
     path('runtimes/matrix/', status.version_matrix, name='version_matrix'),
     path('status/', status.status_all, name='status_all'),
     path('status/oj/', status.status_oj, name='status_oj'),
+    path('tools/', include([
+        path('', status.admin_tools, name='admin_tools'),
+        path('batch-submit/', include([
+            path('', batch_submit.index, name='batch_submit'),
+            path('problems/', batch_submit.problems, name='batch_submit_problems'),
+            path('create/', batch_submit.create, name='batch_submit_create'),
+            path('<uuid:batch_id>/', batch_submit.detail, name='batch_submit_detail'),
+            path('<uuid:batch_id>/upload/', batch_submit.upload, name='batch_submit_upload'),
+            path('<uuid:batch_id>/start/', batch_submit.start, name='batch_submit_start'),
+        ])),
+        path('import-users/', import_users.index, name='import_users'),
+    ])),
     path('status/judging-usage/', judging_usage.judging_usage, name='status_judging_usage'),
     path('status/storage/', storage_admin.StorageAdminOverview.as_view(), name='status_storage'),
-    path('status/storage/orgs/', storage_admin.StorageAdminOrganizations.as_view(), name='status_storage_orgs'),
+    path('status/test-data/', problem_test_data_usage.TestDataUsage.as_view(), name='status_test_data_usage'),
+    path('status/storage/orgs/', problem_test_data_usage.TestDataUsage.as_view(), name='status_storage_orgs'),
 
     path('api/v2/', include([
         path('contests', api.api_v2.APIContestList.as_view()),

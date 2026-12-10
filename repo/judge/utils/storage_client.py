@@ -126,9 +126,10 @@ def _validate_schema(data):
 
 def problem_catalog_payload(problem):
     """Return storage catalog metadata for the current Problem contract."""
-    owner_id = problem.storage_owner_organization_id
-    if owner_id is None and problem.organizations.count() == 1:
-        owner_id = problem.organizations.values_list('pk', flat=True)[0]
+    if hasattr(problem, 'reporting_organization_id'):
+        owner_id = problem.reporting_organization_id
+    else:
+        owner_id = problem.organizations.order_by('pk').values_list('pk', flat=True).first()
     return {
         'problem_pk': problem.pk,
         'external_id': str(problem.pk),
@@ -194,7 +195,7 @@ def notify_problem_deleted_on_commit(problem, mutation_id=None):
         'problem_pk': problem.pk,
         'external_id': str(problem.pk),
         'code': problem.code,
-        'owner_organization_id': problem.storage_owner_organization_id,
+        'owner_organization_id': getattr(problem, '_storage_organization_id_before_delete', None),
         'is_manually_managed': problem.is_manually_managed,
         'mirror_of_external_id': str(problem.mirror_of_id) if problem.mirror_of_id else None,
         'mirror_root_external_id': str(problem.mirror_root_id) if problem.mirror_root_id else None,

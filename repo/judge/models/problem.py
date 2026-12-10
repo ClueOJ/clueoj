@@ -278,16 +278,6 @@ class Problem(models.Model):
 
     suggester = models.ForeignKey(Profile, blank=True, null=True, related_name='suggested_problems', on_delete=SET_NULL)
 
-    storage_owner_organization = models.ForeignKey(
-        Organization,
-        blank=True,
-        null=True,
-        related_name='storage_owned_problems',
-        on_delete=SET_NULL,
-        help_text=_('Organization that owns this problem for storage quota accounting. '
-                    'Null for system problems. Do not use Problem.organizations for quota.'),
-    )
-
     allow_view_feedback = models.BooleanField(
         help_text=_('Allow user to view checker feedback.'),
         default=False,
@@ -302,7 +292,6 @@ class Problem(models.Model):
         self.__original_code = self.code
         self.__original_mirror_of_id = self.__dict__.get('mirror_of_id')
         self.__original_mirror_root_id = self.__dict__.get('mirror_root_id')
-        self.__original_storage_owner_organization_id = self.__dict__.get('storage_owner_organization_id')
         self.__original_is_manually_managed = self.__dict__.get('is_manually_managed')
         # Since `points` may get defer()
         # We only set original points it is not deferred
@@ -724,9 +713,6 @@ class Problem(models.Model):
             if self.mirror_of_id != current.mirror_of_id:
                 from judge.utils.test_data_lock import require_editing
                 require_editing(current)
-        if self.pk and self.storage_owner_organization_id and \
-           not self.organizations.filter(pk=self.storage_owner_organization_id).exists():
-            raise ValidationError(_('Storage owner organization must be attached to this problem.'))
 
     def save(self, *args, **kwargs):
         source_id = self.__dict__.get('mirror_of_id')
@@ -785,7 +771,6 @@ class Problem(models.Model):
         original_code = self.__original_code
         original_mirror_of_id = self.__original_mirror_of_id
         original_mirror_root_id = self.__original_mirror_root_id
-        original_storage_owner_organization_id = self.__original_storage_owner_organization_id
         original_is_manually_managed = self.__original_is_manually_managed
         if self.mirror_of_id:
             from judge.utils.problem_mirror import resolve_mirror_root_id
@@ -874,13 +859,11 @@ class Problem(models.Model):
             self.code != original_code or
             self.mirror_of_id != original_mirror_of_id or
             self.mirror_root_id != original_mirror_root_id or
-            self.storage_owner_organization_id != original_storage_owner_organization_id or
             self.is_manually_managed != original_is_manually_managed
         )
         if storage_catalog_changed:
             from judge.utils.storage_client import notify_problem_dirty_on_commit
             notify_problem_dirty_on_commit(self)
-            self.__original_storage_owner_organization_id = self.storage_owner_organization_id
             self.__original_is_manually_managed = self.is_manually_managed
 
     save.alters_data = True

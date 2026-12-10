@@ -43,6 +43,20 @@ có tự khôi phục nguyên bộ cũ.
 
 Kiểm thử chính: `judge.tests.test_test_data_lock`, `judge.tests.test_bridge`,
 `judge.tests.test_bridge_django`, batch submission/concurrency và scoring.
+
+## Số liệu test theo tổ chức
+
+Tab **Test theo tổ chức** ở `/status/test-data/` đếm trực tiếp testcase trong DB
+và đọc dung lượng đã lưu trong lần Apply thành công. Dung lượng gồm ZIP đang dùng, `init.yml` và các file
+generator/checker/grader được cấu hình. Mỗi bài được tính vào tổ chức có ID nhỏ
+nhất đang gắn với bài. Mirror dùng số test của bài gốc và có dung lượng 0 byte.
+Trong một tổ chức, số test của mỗi bộ dùng chung được cộng một lần.
+
+Sau khi migrate, chạy `python manage.py backfill_problem_test_data_usage` để
+điền dung lượng còn thiếu từ manifest của ClueOJ hoặc file local. Thêm
+`--problem <mã_bài>` để chạy cho một bài. Có thể chạy lại lệnh sau khi bổ sung
+file. Các bài đang chỉnh sửa, thiếu dữ liệu hoặc quản lý test thủ công có thể
+hiện là chưa có số liệu. Trang thống kê chỉ truy vấn DB.
 Test concurrency dùng MariaDB riêng. Kịch bản E2E chạy judge thật: bài dài + bài
 trong queue → Unlock → cả hai AB → thay test → Apply → lượt mới AC, slot được dùng
 lại và các submission AB giữ nguyên AB.

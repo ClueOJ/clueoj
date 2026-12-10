@@ -91,6 +91,7 @@ def publish_manifest(problem):
             problem=problem, defaults={'manifest': manifest, 'sha256': manifest_digest(manifest), 'ready_sha256': ''})
     if getattr(settings, 'REMOTE_JUDGING_ENABLED', False):
         transaction.on_commit(schedule_sync)
+    return manifest
 
 
 def schedule_sync():

@@ -4,6 +4,7 @@ from django.utils import timezone
 
 from judge.models import JudgingUsageDaily, Submission
 from judge.utils.judging_usage import accounting_timezone, valid_seconds
+from judge.utils.problem_organization import problem_organization
 
 
 class Command(BaseCommand):
@@ -20,16 +21,18 @@ class Command(BaseCommand):
                 break
             rows = Submission.objects.filter(
                 pk__in=ids, external_submission__isnull=True, problem__external_problem__isnull=True,
-            ).exclude(status__in=('QU', 'P', 'G')).values(
-                'problem__storage_owner_organization_id', 'problem__storage_owner_organization__name',
-                'judged_date', 'date', 'time',
+            ).exclude(status__in=('QU', 'P', 'G')).annotate(
+                organization_id=problem_organization('problem_id'),
+                organization_name=problem_organization('problem_id', 'organization__name'),
+            ).values(
+                'organization_id', 'organization_name', 'judged_date', 'date', 'time',
             )
             for row in rows:
                 day = timezone.localtime(row['judged_date'] or row['date'], accounting_timezone()).date()
-                org = row['problem__storage_owner_organization_id'] or 0
+                org = row['organization_id'] or 0
                 usage = totals.setdefault((org, day), JudgingUsageDaily(
                     organization_key=org, usage_date=day,
-                    organization_name=row['problem__storage_owner_organization__name'] or '',
+                    organization_name=row['organization_name'] or '',
                 ))
                 usage.seconds += valid_seconds(row['time'])
                 usage.attempts += 1

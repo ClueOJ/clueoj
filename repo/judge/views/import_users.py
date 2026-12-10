@@ -11,6 +11,7 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import IntegrityError, OperationalError, transaction
 from django.http import HttpResponse
 from django.shortcuts import render
+from django.utils.translation import gettext as _
 from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_protect
 from django.views.decorators.debug import sensitive_post_parameters, sensitive_variables
@@ -217,7 +218,7 @@ def index(request):
             form.add_error('csv_file', exc)
 
     return render(request, 'import-users.html', {
-        'title': 'Import tài khoản',
+        'title': _('Tools'),
         'form': form,
         'max_rows': MAX_ROWS,
         'ignore_user_script': True,
