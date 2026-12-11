@@ -8777,6 +8777,9 @@ msgstr "Test đã được lưu trữ do không có bài nộp trong một kho�
 msgid "Restore tests from R2"
 msgstr "Khôi phục bài test từ R2"
 
+msgid "The test data is archived. Restore it from R2 before editing tests or changing batch scoring."
+msgstr "Dữ liệu test đã được lưu trữ. Hãy khôi phục từ R2 trước khi sửa test hoặc đổi cách tính điểm nhóm."
+
 msgid "Restoring from R2…"
 msgstr "Đang khôi phục từ R2…"
 

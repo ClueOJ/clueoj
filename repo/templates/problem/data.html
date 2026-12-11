@@ -1252,7 +1252,7 @@
     {% endif %}
     {% if storage_archived %}
         <div class="alert alert-warning" id="storage-archived-banner">
-            {{ _('The test data has been archived. Restore it to edit test files; batch scoring can be changed below without restoring.') }}
+            {{ _('The test data is archived. Restore it from R2 before editing tests or changing batch scoring.') }}
         </div>
         <form action="" method="POST">
             {% csrf_token %}

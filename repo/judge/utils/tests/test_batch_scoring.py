@@ -1,3 +1,5 @@
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -9,7 +11,7 @@ from judge.bridge.judge_handler import JudgeHandler
 from judge.contest_format.ioi import IOIContestFormat
 from judge.contest_format.ultimate import UltimateContestFormat
 from judge.models import (ContestSubmission, Language, ProblemData, ProblemTestCase, Submission,
-                          SubmissionBatchResult, SubmissionTestCase)
+                          SubmissionBatchResult, SubmissionTestCase, problem_data_storage)
 from judge.models.tests.util import (CommonDataMixin, create_contest, create_contest_participation,
                                      create_contest_problem, create_problem)
 from judge.utils.batch_scoring import (display_batch_score, editable_batch_policies, finalize_batch_results,
@@ -103,6 +105,14 @@ class BatchScoringTests(CommonDataMixin, TestCase):
         sub.case_points, sub.case_total = finalize_batch_results(sub, list(sub.test_cases.order_by('case')))
         sub.save()
 
+    def write_local_batch_init(self):
+        directory = self.enterContext(TemporaryDirectory())
+        self.enterContext(patch.object(problem_data_storage, 'location', directory))
+        init_file = Path(problem_data_storage.path(self.problem.code)) / 'init.yml'
+        init_file.parent.mkdir()
+        init_file.write_text('test_cases:\n- {in: 0.in, out: 0.out, points: 20}\n', encoding='utf-8')
+        return init_file
+
     @patch('judge.bridge.judge_handler._ensure_connection')
     @patch('judge.bridge.judge_handler.threading.Timer')
     def test_dispatch_sends_the_same_policy_saved_for_scoring(self, timer, ensure_connection):
@@ -112,6 +122,7 @@ class BatchScoringTests(CommonDataMixin, TestCase):
         sub = Submission.objects.create(problem=self.problem, user=self.users['normal'].profile,
             language=self.language, status='QU', batch_scoring={'dispatch_id': 'test-dispatch'})
         handler = object.__new__(JudgeHandler)
+        handler.name = 'batch-scoring-judge'
         handler.send = Mock()
 
         from judge.bridge.judge_list import JudgeList
@@ -326,6 +337,9 @@ class BatchScoringTests(CommonDataMixin, TestCase):
     @override_settings(VNOJ_IGNORED_ORGANIZATION_SUBDOMAINS=['testserver'])
     def test_test_editor_renders_and_saves_scoring_without_regenerating_files(self):
         marker = self.add_batch()
+        init_file = self.write_local_batch_init()
+        init_before = init_file.read_bytes()
+        self.enterContext(patch('judge.utils.test_data_lock.abort_test_submissions'))
         self.client.force_login(self.users['superuser'])
         url = reverse('problem_data', args=[self.problem.code])
         response = self.client.get(url)
@@ -356,26 +370,43 @@ class BatchScoringTests(CommonDataMixin, TestCase):
         self.assertEqual(response.status_code, 302, getattr(response, 'context_data', {}))
         marker.refresh_from_db()
         self.assertEqual(marker.batch_type, 'sum')
+        self.assertEqual(init_file.read_bytes(), init_before)
         generate.assert_not_called()
         dirty.assert_not_called()
 
     @override_settings(VNOJ_IGNORED_ORGANIZATION_SUBDOMAINS=['testserver'], STORAGE_PLATFORM_ENABLED=True)
-    def test_archived_editor_saves_policy_without_restore(self):
+    def test_archived_editor_blocks_batch_scoring_until_restored(self):
         from judge.models import StorageProblemUsage
         marker = self.add_batch()
-        StorageProblemUsage.objects.create(problem=self.problem, code=self.problem.code,
-            local_status='missing', r2_status='ready', catalog_state='present')
+        usage = StorageProblemUsage.objects.create(problem=self.problem, code=self.problem.code,
+                                                   local_status='missing', r2_status='ready', catalog_state='present')
         self.client.force_login(self.users['superuser'])
         url = reverse('problem_data', args=[self.problem.code])
-        self.assertContains(self.client.get(url), 'id="batch-scoring-form"')
-        with patch('judge.utils.storage_client.ensure_problem_ready') as restore, patch(
-                'judge.utils.problem_data.ProblemDataCompiler.generate') as generate:
-            type(self.problem).objects.filter(pk=self.problem.pk).update(is_locked=False)
-            response = self.client.post(url, {'action': 'save-batch-scoring', 'batch-mode-full:1': 'sum'})
-        self.assertEqual(response.status_code, 302)
+        page = self.client.get(url)
+        self.assertContains(page, 'id="storage-restore-button"')
+        self.assertNotContains(page, 'id="batch-scoring-form"')
+        self.assertNotContains(page, 'name="cases-0-batch_type"')
+
+        payload = {'action': 'save-batch-scoring', 'batch-mode-full:1': 'sum'}
+        abort = self.enterContext(patch('judge.utils.test_data_lock.abort_test_submissions'))
+        restore = self.enterContext(patch('judge.utils.storage_client.ensure_problem_ready'))
+        generate = self.enterContext(patch('judge.utils.problem_data.ProblemDataCompiler.generate'))
+        type(self.problem).objects.filter(pk=self.problem.pk).update(is_locked=False)
+        for post_data in (payload, {'mirror-test_source': 'local', 'cases-0-batch_type': 'sum'}):
+            response = self.client.post(url, post_data, HTTP_ACCEPT_LANGUAGE='en')
+            self.assertContains(response, 'Restore it from R2', status_code=409)
+        marker.refresh_from_db()
+        self.assertEqual(marker.batch_type, 'min')
+        abort.assert_not_called()
+        restore.assert_not_called()
+
+        self.write_local_batch_init()
+        usage.local_status = 'present'
+        usage.save(update_fields=['local_status'])
+        self.assertContains(self.client.get(url), 'name="cases-0-batch_type"')
+        self.assertEqual(self.client.post(url, payload).status_code, 302)
         marker.refresh_from_db()
         self.assertEqual(marker.batch_type, 'sum')
-        restore.assert_not_called()
         generate.assert_not_called()
 
     def test_pretest_and_full_have_independent_batch_numbers(self):
@@ -452,7 +483,7 @@ class BatchScoringTests(CommonDataMixin, TestCase):
         marker.refresh_from_db()
         self.assertEqual(marker.batch_type, 'min')
 
-    def test_archived_policies_save_without_storage(self):
+    def test_batch_policies_save_without_regenerating_files(self):
         marker = self.add_batch()
         with patch('judge.utils.storage_client.notify_problem_dirty'), patch(
                 'judge.utils.problem_data.ProblemDataCompiler.generate') as generate:
