@@ -10,5 +10,4 @@
     {% if request.user.is_superuser %}{{ make_tab('judging-usage', 'fa-clock-o', url('status_judging_usage'), _('Judging resources')) }}{% endif %}
     {% if request.user.is_superuser %}{{ make_tab('test-data-usage', 'fa-list-ol', url('status_test_data_usage'), _('Test data by organization')) }}{% endif %}
     {{ make_tab('runtimes', 'fa-code', url('runtime_list'), _('Runtimes')) }}
-    {{ make_tab('matrix', 'fa-table', url('version_matrix'), _('Versions')) }}
 {% endblock %}

@@ -1,5 +1,6 @@
-{% extends "base.html" %}
+{% extends "status/runtime-base.html" %}
 {% block media %}
+    {{ super() }}
     <style>
         .table td.language {
             white-space: nowrap;
@@ -19,14 +20,7 @@
     </style>
 {% endblock %}
 
-{% block title_ruler %}{% endblock %}
-
-{% block title_row %}
-    {% set tab = 'runtimes' %}
-    {% include "status/status-tabs.html" %}
-{% endblock %}
-
-{% block body %}
+{% block runtime_content %}
     <div class="h-scrollable-table">
         <table class="table striped">
             <thead>
