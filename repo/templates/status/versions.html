@@ -1,13 +1,6 @@
-{% extends "base.html" %}
+{% extends "status/runtime-base.html" %}
 
-{% block title_ruler %}{% endblock %}
-
-{% block title_row %}
-    {% set tab = 'matrix' %}
-    {% include "status/status-tabs.html" %}
-{% endblock %}
-
-{% block body %}
+{% block runtime_content %}
     <table id="judge-versions" class="table">
         <tr>
             <th></th>
