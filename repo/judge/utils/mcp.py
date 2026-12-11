@@ -54,7 +54,7 @@ def record_request(token, *, action, problem_code, invocation_id, status, durati
         'last_called_at': now,
         'total_duration_ms': duration_ms,
     }
-    if action not in (MCPAction.READ_DRAFT, MCPAction.READ_REPORT) or status != 200:
+    if action not in (MCPAction.READ_DRAFT, MCPAction.READ_REPORT, MCPAction.READ_TAXONOMY) or status != 200:
         MCPRequestLog.objects.create(**data)
         return
 

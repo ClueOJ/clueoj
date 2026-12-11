@@ -387,8 +387,10 @@ urlpatterns = [
     path('status/storage/orgs/', problem_test_data_usage.TestDataUsage.as_view(), name='status_storage_orgs'),
 
     path('api/authoring/v1/', include([
+        path('taxonomy', authoring.list_taxonomy, name='authoring_list_taxonomy'),
         path('problems', authoring.create_draft, name='authoring_create_draft'),
         path('problems/<str:code>', authoring.get_draft, name='authoring_get_draft'),
+        path('problems/<str:code>/metadata', authoring.update_draft, name='authoring_update_draft'),
         path('problems/<str:code>/tests', authoring.upload_tests, name='authoring_apply_tests'),
         path('problems/<str:code>/tests/unlock', authoring.unlock_draft_tests, name='authoring_unlock_tests'),
         path('problems/<str:code>/sources', authoring.add_sources, name='authoring_add_sources'),

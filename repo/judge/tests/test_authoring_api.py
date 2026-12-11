@@ -16,7 +16,7 @@ from django.utils import timezone
 
 from judge.models import (Language, MCPAction, MCPRequestLog, MCPToken, Problem, ProblemData, ProblemInvocation,
                           Submission, problem_data_storage)
-from judge.models.tests.util import create_organization, create_problem_group, create_user
+from judge.models.tests.util import create_organization, create_problem_group, create_problem_type, create_user
 from judge.utils.mcp import issue_token, secret_digest
 
 
@@ -55,6 +55,10 @@ class AuthoringAPITests(TestCase):
         response = self.post_json('authoring_create_draft', self.draft)
         self.assertEqual(response.status_code, 201, response.content)
         return Problem.objects.get(code=self.code)
+
+    def patch_metadata(self, payload):
+        return self.client.patch(reverse('authoring_update_draft', args=[self.code]), payload,
+                                 content_type='application/json')
 
     def upload_tests(self, *, first_weight=1, extra_path=None):
         buffer = io.BytesIO()
@@ -117,6 +121,85 @@ class AuthoringAPITests(TestCase):
         self.assertCountEqual(problem.curators.values_list('user__username', flat=True),
                               [self.actor.username, self.other_superuser.username])
         self.assertEqual(self.post_json('authoring_create_draft', self.draft).status_code, 409)
+
+    def test_lookup_and_create_with_classification(self):
+        group = create_problem_group('practice', full_name='Practice')
+        first = create_problem_type('graph', full_name='Graph')
+        second = create_problem_type('tree', full_name='Tree')
+        response = self.client.get(reverse('authoring_list_taxonomy'))
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertIn({'id': group.pk, 'name': 'practice', 'full_name': 'Practice'}, response.json()['groups'])
+        self.assertIn({'id': first.pk, 'name': 'graph', 'full_name': 'Graph'}, response.json()['types'])
+        data = {**self.draft, 'group_id': group.pk, 'type_ids': [first.pk, second.pk], 'points': 12.5}
+        created = self.post_json('authoring_create_draft', data)
+        self.assertEqual(created.status_code, 201, created.content)
+        read = self.client.get(reverse('authoring_get_draft', args=[self.code])).json()
+        for result in (created.json(), read):
+            self.assertEqual(result['group_id'], group.pk)
+            self.assertCountEqual(result['type_ids'], [first.pk, second.pk])
+            self.assertEqual(result['points'], 12.5)
+
+    def test_update_classification_and_points_with_normal_rescore(self):
+        default_type = create_problem_type('uncategorized')
+        problem = self.create()
+        self.assertEqual(list(problem.types.values_list('pk', flat=True)), [default_type.pk])
+        applied = self.upload_tests()
+        self.assertEqual(applied.status_code, 200, applied.content)
+        group = create_problem_group('practice')
+        problem_type = create_problem_type('graph')
+        with patch.object(Problem, '_rescore', autospec=True) as rescore:
+            response = self.patch_metadata({'group_id': group.pk, 'type_ids': [problem_type.pk], 'points': 27.5})
+            self.assertEqual(response.status_code, 200, response.content)
+            repeat = self.patch_metadata({'points': 27.5})
+            self.assertEqual(repeat.status_code, 200, repeat.content)
+        rescore.assert_called_once()
+        self.assertEqual(rescore.call_args.args[0].pk, problem.pk)
+        cleared = self.patch_metadata({'type_ids': []})
+        self.assertEqual(cleared.status_code, 200, cleared.content)
+        problem.refresh_from_db()
+        self.assertEqual(cleared.json()['type_ids'], [])
+        self.assertEqual(problem.points, 27.5)
+        self.assertEqual(problem.group_id, group.pk)
+        self.assertEqual(problem.description, self.draft['description'])
+        self.assertFalse(problem.is_public)
+        self.assertFalse(problem.organizations.exists())
+        self.assertTrue(problem.is_locked)
+        self.assertEqual(self.client.get(reverse('authoring_get_draft', args=[self.code])).json()['test_data'],
+                         applied.json())
+        self.assertTrue(MCPRequestLog.objects.filter(token=self.token, action=MCPAction.UPDATE_DRAFT,
+                                                     problem_code=self.code, status_code=200).exists())
+
+    def test_invalid_metadata_leaves_the_entire_draft_unchanged(self):
+        problem = self.create()
+        original_group = problem.group_id
+        group = create_problem_group('practice')
+        for changes in ({'group_id': group.pk, 'type_ids': [2147483647]},
+                        {'group_id': 2147483647}, {'group_id': True},
+                        {'points': 201}, {'points': 10 ** 310}, {'points': float('inf')},
+                        {'points': '25'}, {'points': True}, {'is_public': True}, {}):
+            with self.subTest(changes=changes):
+                response = self.patch_metadata(changes)
+                self.assertEqual(response.status_code, 400, response.content)
+        problem.refresh_from_db()
+        self.assertEqual(problem.group_id, original_group)
+        self.assertEqual(problem.points, 10)
+        self.assertFalse(problem.is_public)
+
+    def test_metadata_tools_require_their_own_scopes_and_a_private_draft(self):
+        problem = self.create()
+        self.token.scopes = [MCPAction.CREATE_DRAFT, MCPAction.READ_DRAFT]
+        self.token.save(update_fields=['scopes'])
+        self.assertEqual(self.client.get(reverse('authoring_list_taxonomy')).status_code, 403)
+        self.assertEqual(self.patch_metadata({'points': 50}).status_code, 403)
+        self.token.scopes = [MCPAction.UPDATE_DRAFT]
+        self.token.save(update_fields=['scopes'])
+        Problem.objects.filter(pk=problem.pk).update(is_public=True)
+        self.assertEqual(self.patch_metadata({'points': 50}).status_code, 404)
+        Problem.objects.filter(pk=problem.pk).update(is_public=False)
+        problem.organizations.add(create_organization('metadata-org'))
+        self.assertEqual(self.patch_metadata({'points': 50}).status_code, 404)
+        problem.refresh_from_db()
+        self.assertEqual(problem.points, 10)
 
     def test_audit_records_actions_and_rolls_up_successful_reads(self):
         self.create()

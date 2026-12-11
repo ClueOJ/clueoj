@@ -16,6 +16,7 @@ from judge.models import Language, Problem, ProblemData, ProblemGroup, ProblemTe
 from judge.utils.invocations import upload_sources
 from judge.utils.problem_data import ProblemDataCompiler
 from judge.utils.problem_data_apply import archived_test_data_usage, edit_problem_data, finish_problem_data_apply
+from judge.utils.test_data_lock import locked_problem
 
 CASE_ROW_LIMIT = 9999
 
@@ -61,9 +62,30 @@ class DraftProblemForm(forms.ModelForm):
         fields = ('code', 'name', 'description', 'time_limit', 'memory_limit', 'points', 'partial')
 
 
+def requested_taxonomy(data):
+    taxonomy = {}
+    if 'group_id' in data:
+        group_id = data['group_id']
+        if type(group_id) is not int or group_id < 1:
+            raise ValidationError('group_id must be a positive integer.')
+        group = ProblemGroup.objects.filter(pk=group_id).first()
+        if group is None:
+            raise ValidationError('Unknown problem group. Use an ID from the taxonomy list.')
+        taxonomy['group'] = group
+    if 'type_ids' in data:
+        ids = data['type_ids']
+        if not isinstance(ids, list) or any(type(pk) is not int or pk < 1 for pk in ids):
+            raise ValidationError('type_ids must be a list of positive integers.')
+        types = ProblemType.objects.in_bulk(set(ids))
+        if set(ids) != types.keys():
+            raise ValidationError('Unknown problem type. Use IDs from the taxonomy list.')
+        taxonomy['types'] = list(types.values())
+    return taxonomy
+
+
 def create_problem_draft(user, data):
     check_fields(data, required=('code', 'name', 'description'),
-                 optional=('time_limit', 'memory_limit', 'points', 'partial', 'languages'))
+                 optional=('time_limit', 'memory_limit', 'points', 'partial', 'languages', 'group_id', 'type_ids'))
     if 'partial' in data and type(data['partial']) is not bool:
         raise ValidationError('partial must be a boolean.')
     for key, maximum in (('code', 32), ('name', 100), ('description', 1000000)):
@@ -74,7 +96,10 @@ def create_problem_draft(user, data):
             raise AuthoringConflict('This problem code already exists.')
         raise ValidationError(form.errors.as_data())
     problem = form.save(commit=False)
-    group = ProblemGroup.objects.filter(name='Uncategorized').first() or ProblemGroup.objects.order_by('pk').first()
+    taxonomy = requested_taxonomy(data)
+    group = taxonomy.get('group')
+    if group is None:
+        group = ProblemGroup.objects.filter(name='Uncategorized').first() or ProblemGroup.objects.order_by('pk').first()
     if group is None:
         raise AuthoringConflict('Create a problem category before creating a draft.')
     problem.group = group
@@ -92,9 +117,12 @@ def create_problem_draft(user, data):
         with reversion.create_revision(atomic=True):
             problem.save()
             problem.allowed_languages.set(languages)
-            default_type = ProblemType.objects.filter(name='uncategorized').first()
-            if default_type is not None:
-                problem.types.add(default_type)
+            if 'types' in taxonomy:
+                problem.types.set(taxonomy['types'])
+            else:
+                default_type = ProblemType.objects.filter(name='uncategorized').first()
+                if default_type is not None:
+                    problem.types.add(default_type)
             superusers = get_user_model().objects.filter(is_superuser=True)
             curators = [Profile.objects.get_or_create(user=account)[0] for account in superusers]
             problem.curators.set(curators)
@@ -105,6 +133,41 @@ def create_problem_draft(user, data):
             raise AuthoringConflict('This problem code already exists.') from None
         raise
     return problem
+
+
+def update_problem_draft(user, problem, data):
+    check_fields(data, optional=('group_id', 'type_ids', 'points'))
+    if not data:
+        raise ValidationError('Provide at least one of group_id, type_ids and points.')
+    with locked_problem(problem.pk) as current, reversion.create_revision(atomic=False):
+        check_authoring_problem(current)
+        taxonomy = requested_taxonomy(data)
+        changed_fields = []
+        if 'group' in taxonomy and current.group_id != taxonomy['group'].pk:
+            current.group = taxonomy['group']
+            changed_fields.append('group')
+        if 'points' in data:
+            if type(data['points']) not in (int, float):
+                raise ValidationError('points must be a number.')
+            points_field = Problem._meta.get_field('points')
+            points = points_field.clean(forms.FloatField().clean(str(data['points'])), current)
+            if current.points != points:
+                current.points = points
+                changed_fields.append('points')
+        if changed_fields:
+            current.save(update_fields=changed_fields)
+        types_changed = False
+        if 'types' in taxonomy:
+            types_changed = {problem_type.pk for problem_type in taxonomy['types']} != set(
+                current.types.values_list('pk', flat=True),
+            )
+            if types_changed:
+                current.types.set(taxonomy['types'])
+        if changed_fields or types_changed:
+            reversion.add_to_revision(current)
+            reversion.set_user(user)
+            reversion.set_comment('Updated draft classification or points via the authoring API')
+        return current
 
 
 def archive_members(upload):
