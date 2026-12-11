@@ -661,8 +661,8 @@ class ProblemDataView(TitleMixin, ProblemManagerMixin):
         archived_usage = self._archived_usage()
         context['storage_archived'] = archived_usage is not None
         context['batch_policy_rows'] = (editable_batch_policies(self.object)
-                                       if not self.object.is_mirror and (
-                                           archived_usage is not None or self.object.is_manually_managed) else [])
+                                       if archived_usage is None and not self.object.is_mirror and
+                                       self.object.is_manually_managed else [])
         context['storage_restore_in_flight'] = archived_usage is not None and bool(
             cache.get('storage:data-page:restoring:%s' % archived_usage.problem_id)
         )
@@ -736,8 +736,9 @@ class ProblemDataView(TitleMixin, ProblemManagerMixin):
         problem = get_object_or_404(Problem, code=kwargs.get(self.slug_url_kwarg))
         if problem.is_blocked_by_free_organization_plan(request.user):
             return generic_message(request, _('Free organization plan'), FREE_ORGANIZATION_PLAN_MESSAGE, status=403)
-        problem = self.get_object()
-        if request.POST.get('action') == 'save-conservative-dependencies':
+        self.object = problem = self.get_object()
+        action = request.POST.get('action')
+        if action == 'save-conservative-dependencies':
             if not request.user.is_superuser:
                 return generic_message(request, _('Permission denied'), _('Only superusers can edit Conservative dependencies.'), status=403)
             try:
@@ -745,22 +746,26 @@ class ProblemDataView(TitleMixin, ProblemManagerMixin):
             except ValidationError as exc:
                 return generic_message(request, _('Conservative dependencies'), ' '.join(exc.messages), status=400)
             return HttpResponseRedirect(request.path + '#conservative-dependencies')
-        if request.POST.get('action') == 'unlock-tests':
+        if action == 'unlock-tests':
             try:
                 unlock_tests(problem.pk)
             except ValidationError as exc:
                 return generic_message(request, _('Test data locked'), ' '.join(exc.messages), status=409)
             return HttpResponseRedirect(request.path)
-        if request.POST.get('action') == 'restore-storage':
-            self.object = problem
+        if action == 'restore-storage':
             return self._restore_archived_storage(request)
+        writes_files = request.POST.get('mirror-test_source') == ProblemMirrorForm.TEST_SOURCE_LOCAL
+        if ((writes_files or action == 'save-batch-scoring') and not problem.is_mirror and
+                self._archived_usage() is not None):
+            return generic_message(request, _('Test data not applied'), _(
+                'The test data is archived. Restore it from R2 before editing tests or changing batch scoring.'),
+                status=409)
         # Retry abort delivery before taking DB/file locks. A failed send cannot open the gate.
         if not problem.is_locked:
             test_data_lock.abort_test_submissions(problem.pk)
         try:
             with ExitStack() as files, locked_problem(problem.pk) as current:
                 require_editing(current)
-                writes_files = request.POST.get('mirror-test_source') == ProblemMirrorForm.TEST_SOURCE_LOCAL
                 if writes_files:
                     files.enter_context(problem_data_lock('problem:%s' % problem.pk, timeout=0))
                     files.enter_context(rollback_problem_data_files(current))

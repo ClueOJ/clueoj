@@ -91,8 +91,7 @@ out-of-range testlib scores report IE rather than contestant WA; PAC, including
 zero-point PAC, continues through Min batches. Historical scores are not
 rewritten automatically, and old judge images retain their previous behavior.
 
-Archived datasets have a separate scoring-only table in the test editor, so
-editing policies does not require restoring an archive. Mirrors inherit the
+Restore archived datasets from R2 before changing batch scoring. Mirrors inherit the
 root's Min/Sum policy and have no separate editor; backend writes are rejected
 even for superusers. Existing mirror-local defaults remain read-only historical
 metadata and are ignored by new judging/rejudging. Manually managed datasets
