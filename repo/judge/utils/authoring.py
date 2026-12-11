@@ -1,0 +1,201 @@
+"""Authoring operations for private, organization-free ClueOJ problems."""
+
+from pathlib import PurePosixPath
+from zipfile import ZipFile
+
+import reversion
+from django import forms
+from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import IntegrityError
+from django.http import Http404
+from django.utils import timezone
+
+from judge.models import Language, Problem, ProblemData, ProblemGroup, ProblemTestCase, ProblemType, Profile
+from judge.utils.invocations import upload_sources
+from judge.utils.problem_data import ProblemDataCompiler
+from judge.utils.problem_data_apply import archived_test_data_usage, edit_problem_data, finish_problem_data_apply
+
+CASE_ROW_LIMIT = 9999
+
+
+class AuthoringConflict(ValidationError):
+    pass
+
+
+def check_authoring_problem(problem):
+    if problem.is_public or problem.is_organization_private or problem.organizations.exists():
+        raise Http404()
+    if problem.is_mirror or problem.has_external_problem or problem.is_manually_managed:
+        raise Http404()
+
+
+def check_fields(data, *, required=(), optional=()):
+    if not isinstance(data, dict):
+        raise ValidationError('Expected a JSON object.')
+    missing = set(required) - data.keys()
+    unknown = data.keys() - set(required) - set(optional)
+    errors = []
+    if missing:
+        errors.append('Missing fields: %s' % ', '.join(sorted(missing)))
+    if unknown:
+        errors.append('Unknown fields: %s' % ', '.join(sorted(unknown)))
+    if errors:
+        raise ValidationError(errors)
+
+
+def text_field(value, label, max_length):
+    if not isinstance(value, str) or not value.strip() or len(value) > max_length or '\0' in value:
+        raise ValidationError('%s must be nonempty text of at most %s characters.' % (label, max_length))
+    try:
+        value.encode('utf-8')
+    except UnicodeEncodeError as exc:
+        raise ValidationError('%s must contain valid UTF-8 text.' % label) from exc
+    return value
+
+
+class DraftProblemForm(forms.ModelForm):
+    class Meta:
+        model = Problem
+        fields = ('code', 'name', 'description', 'time_limit', 'memory_limit', 'points', 'partial')
+
+
+def create_problem_draft(user, data):
+    check_fields(data, required=('code', 'name', 'description'),
+                 optional=('time_limit', 'memory_limit', 'points', 'partial', 'languages'))
+    if 'partial' in data and type(data['partial']) is not bool:
+        raise ValidationError('partial must be a boolean.')
+    for key, maximum in (('code', 32), ('name', 100), ('description', 1000000)):
+        text_field(data[key], key, maximum)
+    form = DraftProblemForm({'time_limit': 1, 'memory_limit': 65536, 'points': 10, 'partial': True, **data})
+    if not form.is_valid():
+        if form.has_error('code', 'unique'):
+            raise AuthoringConflict('This problem code already exists.')
+        raise ValidationError(form.errors.as_data())
+    problem = form.save(commit=False)
+    group = ProblemGroup.objects.filter(name='Uncategorized').first() or ProblemGroup.objects.order_by('pk').first()
+    if group is None:
+        raise AuthoringConflict('Create a problem category before creating a draft.')
+    problem.group = group
+    problem.is_public = problem.is_organization_private = False
+    problem.date = timezone.now()
+    languages = Language.objects.filter(include_in_problem=True)
+    if 'languages' in data:
+        requested = data['languages']
+        if not isinstance(requested, list) or not requested or any(not isinstance(key, str) for key in requested):
+            raise ValidationError('languages must be a nonempty list of language keys.')
+        languages = Language.objects.filter(key__in=requested)
+        if set(languages.values_list('key', flat=True)) != set(requested):
+            raise ValidationError('One or more language keys are unknown.')
+    try:
+        with reversion.create_revision(atomic=True):
+            problem.save()
+            problem.allowed_languages.set(languages)
+            default_type = ProblemType.objects.filter(name='uncategorized').first()
+            if default_type is not None:
+                problem.types.add(default_type)
+            superusers = get_user_model().objects.filter(is_superuser=True)
+            curators = [Profile.objects.get_or_create(user=account)[0] for account in superusers]
+            problem.curators.set(curators)
+            reversion.set_user(user)
+            reversion.set_comment('Created via the authoring API')
+    except IntegrityError:
+        if Problem.objects.filter(code=problem.code).exists():
+            raise AuthoringConflict('This problem code already exists.') from None
+        raise
+    return problem
+
+
+def archive_members(upload):
+    files = set()
+    with ZipFile(upload) as archive:
+        for entry in archive.infolist():
+            name = entry.orig_filename.removesuffix('/') if entry.is_dir() else entry.orig_filename
+            if ('\\' in name or '\0' in name or ':' in name or
+                    any(part in ('', '.', '..') for part in name.split('/'))):
+                raise ValidationError('Invalid ZIP path: %s' % name)
+            if not entry.is_dir():
+                if name in files or entry.flag_bits & 1:
+                    raise ValidationError('Duplicate or encrypted ZIP entry: %s' % name)
+                files.add(name)
+    upload.seek(0)
+    return files
+
+
+def case_rows_for_groups(groups, files):
+    if not isinstance(groups, list) or not groups:
+        raise ValidationError('groups must be a nonempty ordered list.')
+    rows = []
+    for index, group in enumerate(groups, 1):
+        check_fields(group, required=('points', 'mode', 'tests'))
+        points, mode, tests = group['points'], group['mode'], group['tests']
+        if type(points) is not int or not 0 <= points <= 2147483647:
+            raise ValidationError('Group %s points must be a non-negative 32-bit integer.' % index)
+        if mode not in ('sum', 'min') or not isinstance(tests, list) or not tests:
+            raise ValidationError('Group %s needs mode sum or min and at least one test.' % index)
+        if len(rows) + len(tests) + 2 > CASE_ROW_LIMIT:
+            raise ValidationError('The dataset exceeds the %s-row testcase limit.' % CASE_ROW_LIMIT)
+        rows.append({'type': 'S', 'points': points, 'batch_type': mode})
+        for test in tests:
+            check_fields(test, required=('input', 'output'), optional=('weight',) if mode == 'sum' else ())
+            input_file = text_field(test['input'], 'Input path', 100)
+            output_file = text_field(test['output'], 'Output path', 100)
+            for path in (input_file, output_file):
+                if path not in files:
+                    raise ValidationError('Group %s refers to a file missing from the ZIP: %s' % (index, path))
+            weight = test.get('weight', 1)
+            if type(weight) is not int or not 0 <= weight <= 2147483647:
+                raise ValidationError('Group %s test weights must be non-negative 32-bit integers.' % index)
+            rows.append({'type': 'C', 'input_file': input_file, 'output_file': output_file, 'points': weight})
+        rows.append({'type': 'E'})
+    return rows
+
+
+def apply_test_data(problem, upload, groups):
+    if problem.is_locked:
+        raise AuthoringConflict('Unlock the tests before replacing them.')
+    files = archive_members(upload)
+    rows = case_rows_for_groups(groups, files)
+    with edit_problem_data(problem, writes_files=True, check_problem=check_authoring_problem) as current:
+        if archived_test_data_usage(current) is not None:
+            raise AuthoringConflict('Restore the archived tests from R2 before replacing them.')
+        data = ProblemData.objects.filter(problem=current).first() or ProblemData(problem=current)
+        if data.archive_source_problem_id not in (None, current.pk):
+            raise AuthoringConflict('This draft uses an archive owned by another problem.')
+        upload.name = 'authoring-tests.zip'
+        data.zipfile = upload
+        data.archive_source_problem = current
+        data.tests_applied_empty = False
+        data.save()
+        current.cases.all().delete()
+        ProblemTestCase.objects.bulk_create([
+            ProblemTestCase(dataset=current, order=order, is_pretest=False, **row)
+            for order, row in enumerate(rows, 1)
+        ])
+        ProblemDataCompiler.generate(current, data, current.cases.order_by('order'), files)
+        finish_problem_data_apply(current)
+
+
+def configure_sources(user, problem, configs):
+    if not isinstance(configs, list) or not configs:
+        raise ValidationError('sources must be a nonempty list.')
+    configurations, uploads = {}, []
+    for config in configs:
+        check_fields(config, required=('filename', 'source', 'language', 'overall'), optional=('subtasks',))
+        filename = text_field(config['filename'], 'Source filename', 255)
+        if filename in ('.', '..') or filename != PurePosixPath(filename).name or '\\' in filename:
+            raise ValidationError('Source filenames must be basenames.')
+        if filename in configurations:
+            raise ValidationError('Source filenames must be unique basenames.')
+        source = text_field(config['source'], 'Source code', 65536)
+        subtasks = config.get('subtasks', {})
+        if not isinstance(subtasks, dict) or any(not isinstance(value, str) for value in subtasks.values()):
+            raise ValidationError('subtasks must map group numbers to expectation codes.')
+        configurations[filename] = {
+            'language': text_field(config['language'], 'Language key', 32),
+            'overall': text_field(config['overall'], 'Overall expectation', 5),
+            'subtasks': subtasks,
+        }
+        uploads.append(SimpleUploadedFile(filename, source.encode('utf-8')))
+    return upload_sources(user, problem, uploads, configurations=configurations, check_problem=check_authoring_problem)

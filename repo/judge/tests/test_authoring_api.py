@@ -1,0 +1,225 @@
+import io
+import json
+import shutil
+import tempfile
+import uuid
+from pathlib import Path
+from unittest.mock import patch
+from zipfile import ZipFile
+
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.core.management import CommandError, call_command
+from django.core.signing import dumps
+from django.test import Client, TestCase, override_settings
+from django.urls import reverse
+from django.utils import timezone
+
+from judge.models import (Language, MCPAction, MCPRequestLog, MCPToken, Problem, ProblemData, ProblemInvocation,
+                          Submission, problem_data_storage)
+from judge.models.tests.util import create_organization, create_problem_group, create_user
+from judge.utils.mcp import issue_token, secret_digest
+
+
+@override_settings(STORAGE_PLATFORM_ENABLED=False, STORAGE_ENSURE_READY_ENABLED=False,
+                   STORAGE_CATALOG_SYNC_ENABLED=False, REMOTE_JUDGING_ENABLED=False, STREAKS_ENABLED=False)
+class AuthoringAPITests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        create_problem_group('Uncategorized')
+        cls.actor = create_user(username='authoring_admin', is_superuser=True)
+        cls.other_superuser = create_user(username='authoring_curator', is_superuser=True, is_active=False)
+        cls.staff = create_user(username='authoring_staff', is_staff=True)
+        cls.language = Language.get_python3()
+        cls.language.ace = 'python'
+        cls.language.save(update_fields=['ace'])
+
+    def setUp(self):
+        sources = tempfile.TemporaryDirectory()
+        self.addCleanup(sources.cleanup)
+        override = override_settings(DMOJ_INVOCATION_SOURCE_ROOT=sources.name)
+        override.enable()
+        self.addCleanup(override.disable)
+        self.token = MCPToken(name='Full test token', owner=self.actor, scopes=list(MCPAction.values))
+        self.secret = issue_token(self.token)
+        self.client = Client(enforce_csrf_checks=True, HTTP_X_CLUEOJ_AUTHORING_TOKEN=self.secret)
+        self.code = 'authoring_' + uuid.uuid4().hex[:16]
+        self.folder = Path(problem_data_storage.path(self.code))
+        self.addCleanup(shutil.rmtree, self.folder, ignore_errors=True)
+        self.draft = {'code': self.code, 'name': 'A draft', 'description': 'Print the input.',
+                      'languages': [self.language.key]}
+
+    def post_json(self, endpoint, payload, args=()):
+        return self.client.post(reverse(endpoint, args=args), payload, content_type='application/json')
+
+    def create(self):
+        response = self.post_json('authoring_create_draft', self.draft)
+        self.assertEqual(response.status_code, 201, response.content)
+        return Problem.objects.get(code=self.code)
+
+    def upload_tests(self, *, first_weight=1, extra_path=None):
+        buffer = io.BytesIO()
+        with ZipFile(buffer, 'w') as archive:
+            for name in ('first', 'second'):
+                archive.writestr(name + '.in', '1\n')
+                archive.writestr(name + '.out', '1\n')
+            if extra_path:
+                archive.writestr(extra_path, 'invalid')
+        archive = SimpleUploadedFile('cases.zip', buffer.getvalue(), 'application/zip')
+        groups = [
+            {'mode': 'sum', 'points': 30,
+             'tests': [{'input': 'first.in', 'output': 'first.out', 'weight': first_weight}]},
+            {'mode': 'min', 'points': 70, 'tests': [{'input': 'second.in', 'output': 'second.out'}]},
+        ]
+        with patch('judge.utils.test_data_lock.abort_test_submissions'):
+            return self.client.post(reverse('authoring_apply_tests', args=[self.code]),
+                                    {'test_archive': archive, 'groups': json.dumps(groups)})
+
+    def test_scoped_token_ignores_session_and_rechecks_permissions(self):
+        url = reverse('authoring_create_draft')
+        session_client = Client()
+        session_client.force_login(self.actor)
+        self.assertEqual(session_client.post(url, self.draft, content_type='application/json').status_code, 401)
+        for account in (self.staff, self.other_superuser):
+            secret = issue_token(MCPToken(name='Previously issued token', owner=account,
+                                          scopes=[MCPAction.CREATE_DRAFT]))
+            response = self.client.post(url, self.draft, content_type='application/json',
+                                        HTTP_X_CLUEOJ_AUTHORING_TOKEN=secret)
+            self.assertEqual(response.status_code, 403)
+        self.token.expires_at = timezone.now()
+        self.token.save(update_fields=['expires_at'])
+        self.assertEqual(self.post_json('authoring_create_draft', self.draft).status_code, 401)
+        response = self.client.post(url, self.draft, content_type='application/json',
+                                    HTTP_X_CLUEOJ_AUTHORING_TOKEN=dumps(self.actor.pk, salt='clueoj.authoring.v1'))
+        self.assertEqual(response.status_code, 401)
+        self.assertFalse(Problem.objects.filter(code=self.code).exists())
+
+    def test_token_command_issues_only_for_an_active_superuser(self):
+        stdout = io.StringIO()
+        call_command('generate_authoring_token', self.actor.username, '--name', 'CLI test',
+                     '--scope', 'create_draft', stdout=stdout)
+        response = self.client.post(reverse('authoring_create_draft'), self.draft, content_type='application/json',
+                                    HTTP_X_CLUEOJ_AUTHORING_TOKEN=stdout.getvalue().strip())
+        self.assertEqual(response.status_code, 201)
+        token = MCPToken.objects.get(name='CLI test')
+        self.assertEqual(token.secret_digest, secret_digest(stdout.getvalue().strip()))
+        self.assertEqual(token.scopes, [MCPAction.CREATE_DRAFT])
+        for account in (self.staff, self.other_superuser):
+            with self.assertRaises(CommandError):
+                call_command('generate_authoring_token', account.username, stdout=io.StringIO())
+
+    def test_only_creates_private_drafts_with_every_superuser_as_curator(self):
+        response = self.post_json('authoring_create_draft', {**self.draft, 'is_public': True})
+        self.assertEqual(response.status_code, 400)
+        problem = self.create()
+        self.assertFalse(problem.is_public)
+        self.assertFalse(problem.organizations.exists())
+        self.assertFalse(problem.is_organization_private)
+        self.assertCountEqual(problem.curators.values_list('user__username', flat=True),
+                              [self.actor.username, self.other_superuser.username])
+        self.assertEqual(self.post_json('authoring_create_draft', self.draft).status_code, 409)
+
+    def test_audit_records_actions_and_rolls_up_successful_reads(self):
+        self.create()
+        self.assertEqual(self.post_json('authoring_create_draft', self.draft).status_code, 409)
+        write_logs = MCPRequestLog.objects.filter(token=self.token, action=MCPAction.CREATE_DRAFT)
+        self.assertCountEqual(write_logs.values_list('status_code', 'problem_code', 'request_count'),
+                              [(201, self.code, 1), (409, self.code, 1)])
+        now = timezone.now().replace(minute=5, second=0, microsecond=0)
+        url = reverse('authoring_get_draft', args=[self.code])
+        with patch('judge.utils.mcp.timezone.now', return_value=now):
+            for _ in range(2):
+                self.assertEqual(self.client.get(url).status_code, 200)
+        self.assertEqual(MCPRequestLog.objects.get(token=self.token, action=MCPAction.READ_DRAFT).request_count, 2)
+        self.token.refresh_from_db()
+        self.assertIsNotNone(self.token.last_used_at)
+
+    def test_token_scope_changes_and_revocation_take_effect_on_next_request(self):
+        self.create()
+        self.token.scopes = [MCPAction.READ_DRAFT]
+        self.token.save(update_fields=['scopes'])
+        url = reverse('authoring_get_draft', args=[self.code])
+        self.assertEqual(self.client.get(url).status_code, 200)
+        refused = self.client.post(reverse('authoring_unlock_tests', args=[self.code]))
+        self.assertEqual(refused.status_code, 403)
+        self.assertEqual(refused.json()['error']['code'], 'scope_required')
+        self.token.revoked_at = timezone.now()
+        self.token.save(update_fields=['revoked_at'])
+        self.assertEqual(self.client.get(url).status_code, 401)
+        self.assertTrue(MCPRequestLog.objects.filter(token=self.token, status_code=401).exists())
+
+    def test_all_problem_operations_reject_organization_membership_even_without_private_flag(self):
+        problem = self.create()
+        problem.organizations.add(create_organization('authoring-org'))
+        routes = [
+            ('authoring_get_draft', 'get', [self.code]),
+            ('authoring_apply_tests', 'post', [self.code]),
+            ('authoring_unlock_tests', 'post', [self.code]),
+            ('authoring_add_sources', 'post', [self.code]),
+            ('authoring_run_invocation', 'post', [self.code]),
+            ('authoring_invocation_report', 'get', [self.code, uuid.uuid4()]),
+        ]
+        for name, method, args in routes:
+            with self.subTest(route=name):
+                self.assertEqual(getattr(self.client, method)(reverse(name, args=args)).status_code, 404)
+        problem.organizations.clear()
+        Problem.objects.filter(pk=problem.pk).update(is_public=True)
+        self.assertEqual(self.client.get(reverse('authoring_get_draft', args=[self.code])).status_code, 404)
+        Problem.objects.filter(pk=problem.pk).update(is_public=False, is_organization_private=True)
+        self.assertEqual(self.client.get(reverse('authoring_get_draft', args=[self.code])).status_code, 404)
+
+    def test_apply_rolls_back_failed_compilation_and_rejects_unsafe_zip_paths(self):
+        problem = self.create()
+        self.assertEqual(self.upload_tests(extra_path='../escape').status_code, 400)
+        self.assertEqual(self.upload_tests(first_weight=0).status_code, 400)
+        problem.refresh_from_db()
+        self.assertFalse(problem.is_locked)
+        self.assertFalse(ProblemData.objects.filter(problem=problem).exists())
+        self.assertFalse(problem.cases.exists())
+        self.assertFalse(self.folder.exists())
+
+    def test_apply_run_and_read_report_through_api(self):
+        problem = self.create()
+        applied = self.upload_tests()
+        self.assertEqual(applied.status_code, 200, applied.content)
+        self.assertTrue(applied.json()['locked'])
+        self.assertTrue(applied.json()['manifest_sha256'])
+        self.assertEqual([group['mode'] for group in applied.json()['groups']], ['sum', 'min'])
+        self.assertEqual(self.upload_tests().status_code, 409)
+        self.assertTrue(problem.data_files.has_yml())
+
+        source = {'filename': 'accepted.py', 'source': 'print(input())', 'language': self.language.key,
+                  'overall': 'AC', 'subtasks': {'1': 'AC', '2': 'AC'}}
+        bad_batch = {'sources': [source, {**source, 'filename': 'bad.py', 'subtasks': {'3': 'AC'}}]}
+        self.assertEqual(self.post_json('authoring_add_sources', bad_batch, [self.code]).status_code, 400)
+        self.assertFalse(problem.invocation_sources.exists())
+        configured = self.post_json('authoring_add_sources', {'sources': [source]}, [self.code])
+        self.assertEqual(configured.status_code, 201, configured.content)
+        source_id = configured.json()['sources'][0]['id']
+        request = {'source_ids': [source_id], 'request_key': str(uuid.uuid4())}
+        with patch('judge.utils.invocations.enqueue_invocation') as enqueue:
+            with self.captureOnCommitCallbacks(execute=True):
+                first = self.post_json('authoring_run_invocation', request, [self.code])
+                retry = self.post_json('authoring_run_invocation', request, [self.code])
+        self.assertEqual(first.status_code, 202, first.content)
+        self.assertEqual(first.json(), retry.json())
+        enqueue.assert_called_once()
+        invocation = ProblemInvocation.objects.get(pk=first.json()['invocation_id'])
+        logs = MCPRequestLog.objects.filter(token=self.token, action=MCPAction.RUN_INVOCATION, status_code=202)
+        self.assertEqual(list(logs.values_list('invocation_id', flat=True)), [invocation.pk, invocation.pk])
+        report_url = reverse('authoring_invocation_report', args=[self.code, invocation.pk])
+        self.assertFalse(self.client.get(report_url).json()['finished'])
+        Submission.objects.filter(pk=invocation.items.get().submission_id).update(status='CE', error='Compile error')
+        report = self.client.get(report_url, {'limit': 1}).json()
+        self.assertTrue(report['finished'])
+        self.assertEqual(report['count'], 1)
+        self.assertEqual(report['row_count'], 2)
+        self.assertEqual(len(report['rows']), 1)
+        self.assertEqual(report['overall'][0]['actual'], 'CE')
+        self.assertTrue(report['columns'][0]['mismatch'])
+
+        with patch('judge.utils.test_data_lock.abort_test_submissions'):
+            unlocked = self.client.post(reverse('authoring_unlock_tests', args=[self.code]))
+        self.assertEqual(unlocked.json(), {'locked': False, 'aborted_submissions': 0})
+        replacement = self.upload_tests(first_weight=2)
+        self.assertEqual(replacement.status_code, 200, replacement.content)
+        self.assertNotEqual(applied.json()['manifest_sha256'], replacement.json()['manifest_sha256'])

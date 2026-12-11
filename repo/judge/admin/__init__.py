@@ -3,6 +3,7 @@ from django.contrib.admin.models import LogEntry
 from django.contrib.flatpages.models import FlatPage
 
 import judge.admin.external_judge  # noqa: F401
+import judge.admin.mcp  # noqa: F401
 from judge.admin.comments import CommentAdmin
 from judge.admin.contest import ContestAdmin, ContestParticipationAdmin, ContestTagAdmin
 from judge.admin.exam import ExamCategoryAdmin, ExamHostLocationAdmin, ExamProvinceAdmin, ExamTagAdmin

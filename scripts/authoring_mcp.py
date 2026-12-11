@@ -1,0 +1,130 @@
+"""Local stdio MCP server for ClueOJ's draft authoring API."""
+
+import json
+import os
+import re
+from pathlib import Path
+from typing import Any, Literal
+from uuid import UUID
+
+import httpx2
+from mcp.server import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import ToolAnnotations
+from pydantic import BaseModel, ConfigDict
+
+mcp = MCPServer('ClueOJ Authoring')
+read_only = ToolAnnotations(read_only_hint=True)
+
+
+class TestCase(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    input: str
+    output: str
+    weight: int | None = None
+
+
+class TestGroup(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    points: int
+    mode: Literal['sum', 'min']
+    tests: list[TestCase]
+
+
+class InvocationSource(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    filename: str
+    source: str
+    language: str
+    overall: Literal['AC', 'PAC', 'AC/TL', 'WA', 'TLE', 'RJ', 'SKIP']
+    subtasks: dict[str, str] | None = None
+
+
+def problem_path(code):
+    if not re.fullmatch(r'[a-z0-9_]{1,32}', code):
+        raise ToolError('A valid ClueOJ problem code is required.')
+    return f'problems/{code}'
+
+
+def call_api(method, path, **kwargs):
+    base_url = os.environ.get('CLUEOJ_AUTHORING_URL', '').rstrip('/')
+    token = os.environ.get('CLUEOJ_AUTHORING_TOKEN', '')
+    if not base_url or not token:
+        raise ToolError('Set CLUEOJ_AUTHORING_URL and CLUEOJ_AUTHORING_TOKEN in the MCP server environment.')
+    try:
+        with httpx2.Client(base_url=f'{base_url}/api/authoring/v1/', follow_redirects=False,
+                           headers={'X-ClueOJ-Authoring-Token': token}, timeout=120) as client:
+            response = client.request(method, path, **kwargs)
+    except httpx2.RequestError as exc:
+        raise ToolError(f'ClueOJ request failed ({type(exc).__name__}).') from None
+    try:
+        result = response.json()
+    except ValueError:
+        raise ToolError(f'ClueOJ returned HTTP {response.status_code} without a JSON response.') from None
+    if not response.is_success:
+        error = result.get('error') if isinstance(result, dict) else None
+        if isinstance(error, dict) and 'message' in error and 'code' in error:
+            raise ToolError(f"ClueOJ HTTP {response.status_code} [{error['code']}] {error['message']}")
+        raise ToolError(f'ClueOJ returned HTTP {response.status_code}.')
+    return result
+
+
+@mcp.tool(structured_output=True)
+def create_problem_draft(code: str, name: str, description: str, time_limit: float = 1,
+                         memory_limit: int = 65536, points: float = 10, partial: bool = True,
+                         languages: list[str] | None = None) -> dict[str, Any]:
+    """Create a private draft. The description is Markdown and memory_limit is in KiB."""
+    data = {'code': code, 'name': name, 'description': description, 'time_limit': time_limit,
+            'memory_limit': memory_limit, 'points': points, 'partial': partial}
+    if languages is not None:
+        data['languages'] = languages
+    return call_api('POST', 'problems', json=data)
+
+
+@mcp.tool(annotations=read_only, structured_output=True)
+def get_problem_draft(code: str) -> dict[str, Any]:
+    """Read the draft's test groups, test lock, and configured invocation sources."""
+    return call_api('GET', problem_path(code))
+
+
+@mcp.tool(structured_output=True)
+def apply_test_data(code: str, zip_path: str, groups: list[TestGroup]) -> dict[str, Any]:
+    """Apply ordered test groups using a ZIP on the computer running this local MCP server."""
+    path = Path(zip_path).expanduser()
+    if not path.is_file():
+        raise ToolError('zip_path must point to a local ZIP file.')
+    endpoint = problem_path(code) + '/tests'
+    with path.open('rb') as archive:
+        return call_api('POST', endpoint, files={'test_archive': (path.name, archive, 'application/zip')},
+                        data={'groups': json.dumps([group.model_dump(exclude_none=True) for group in groups])})
+
+
+@mcp.tool(annotations=ToolAnnotations(destructive_hint=True), structured_output=True)
+def unlock_tests(code: str) -> dict[str, Any]:
+    """Open a draft for test replacement and abort any submissions still grading its tests."""
+    return call_api('POST', problem_path(code) + '/tests/unlock')
+
+
+@mcp.tool(structured_output=True)
+def configure_invocation_sources(code: str, sources: list[InvocationSource]) -> dict[str, Any]:
+    """Upload source text and expected verdicts. Group expectations use one-based group numbers."""
+    return call_api('POST', problem_path(code) + '/sources',
+                    json={'sources': [source.model_dump(exclude_none=True) for source in sources]})
+
+
+@mcp.tool(annotations=ToolAnnotations(idempotent_hint=True), structured_output=True)
+def run_invocation(code: str, source_ids: list[UUID], request_key: UUID) -> dict[str, Any]:
+    """Queue selected sources. Reuse request_key to retry the same request without a duplicate run."""
+    return call_api('POST', problem_path(code) + '/invocations',
+                    json={'source_ids': [str(value) for value in source_ids], 'request_key': str(request_key)})
+
+
+@mcp.tool(annotations=read_only, structured_output=True)
+def get_invocation_report(code: str, invocation_id: UUID, offset: int = 0, limit: int = 0) -> dict[str, Any]:
+    """Read invocation progress, results and mismatches. Set limit to 1–200 to include detailed rows."""
+    return call_api('GET', f'{problem_path(code)}/invocations/{invocation_id}',
+                    params={'offset': offset, 'limit': limit})
+
+
+if __name__ == '__main__':
+    mcp.run(transport='stdio')

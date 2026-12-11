@@ -1,0 +1,98 @@
+# Soạn bài nháp bằng API và MCP
+
+API chỉ nhận token soạn bài của superuser đang hoạt động. Mọi bài được truy cập
+qua API phải là bài nháp chấm nội bộ, do OJ quản lý test và không gắn tổ chức.
+Bài mới được tạo với tất cả tài khoản superuser làm curator.
+
+## Quản lý trong Django Admin
+
+Trong mục **MCP**, superuser có thể đặt tên token theo máy hoặc MCP client,
+chọn chủ token, thời điểm hết hạn và các thao tác được phép. Sao chép bí mật ở
+màn hình cấp token. Cơ sở dữ liệu chỉ lưu giá trị băm. Danh sách MCP hiển thị
+lần dùng gần nhất và có thao tác **Revoke selected MCP tokens** để thu hồi.
+Quyền mới và trạng thái thu hồi áp dụng khi API nhận yêu cầu tiếp theo.
+
+**API request log** hiển thị tài khoản, token, thao tác, mã bài, UUID invocation,
+mã HTTP và thời gian xử lý. Mỗi yêu cầu ghi và mỗi lỗi của token xác định được
+có một dòng riêng. Các lượt đọc thành công cùng bài và invocation được gộp
+theo token và giờ UTC, với số lượt gọi và thời gian trung bình. Nhật ký chỉ
+lưu metadata.
+
+Token ký từ bản thử trước cần được cấp lại để đăng ký với mục **MCP**.
+
+## Cấp token qua dòng lệnh và chạy MCP
+
+Trong môi trường Django của ClueOJ, chạy:
+
+```sh
+python manage.py generate_authoring_token USERNAME
+```
+
+Token mới mặc định hết hạn sau 24 giờ. Có thể đặt `DMOJ_AUTHORING_TOKEN_TTL`
+theo giây trong Django settings hoặc chọn ngày hết hạn trong Admin. Lệnh nhận
+`--name` để đặt tên và có thể lặp `--scope` để giới hạn thao tác. Với HTTP API, truyền token qua header
+`X-ClueOJ-Authoring-Token`. Dùng HTTPS khi kết nối tới OJ qua mạng.
+
+Trên máy chạy MCP client, cài dependency trong môi trường Python 3.11 trở lên:
+
+```sh
+python -m venv .venv-authoring
+.venv-authoring/bin/python -m pip install -r scripts/requirements-authoring-mcp.txt
+```
+
+Đăng ký server stdio với command là đường dẫn tuyệt đối tới
+`.venv-authoring/bin/python` và một đối số là đường dẫn tuyệt đối tới
+`scripts/authoring_mcp.py`. Trong cấu hình môi trường của riêng server, đặt:
+
+- `CLUEOJ_AUTHORING_URL` là URL gốc của OJ, ví dụ `https://oj.example.org`.
+- `CLUEOJ_AUTHORING_TOKEN` là token vừa cấp.
+
+## Luồng làm việc
+
+| MCP tool | HTTP dưới `/api/authoring/v1/` | Dữ liệu |
+|---|---|---|
+| `create_problem_draft` | `POST problems` | JSON có `code`, `name`, `description` (Markdown). Có thể đặt `time_limit` theo giây, `memory_limit` theo KiB, `points`, `partial` và `languages` theo mã runtime. |
+| `get_problem_draft` | `GET problems/{code}` | Trạng thái bộ test, manifest, layout nhóm và ID các source đã lưu. |
+| `apply_test_data` | `POST problems/{code}/tests` | MCP nhận `zip_path` trên máy chạy MCP. HTTP nhận multipart gồm file `test_archive` và chuỗi JSON `groups`. |
+| `configure_invocation_sources` | `POST problems/{code}/sources` | JSON có mảng `sources`. Mỗi phần tử gồm `filename`, `source`, `language`, `overall` và tùy chọn `subtasks`. |
+| `run_invocation` | `POST problems/{code}/invocations` | JSON có `source_ids` và UUID `request_key`. Gửi lại cùng khóa cho cùng lượt chạy để nhận lại ID cũ. Lượt chạy chủ động mới dùng UUID mới. |
+| `get_invocation_report` | `GET problems/{code}/invocations/{id}` | Trạng thái, đối chiếu kỳ vọng toàn bài và từng nhóm, lỗi biên dịch hoặc dispatch. Dùng `offset` và `limit` (tối đa 200) để lấy thêm dòng chi tiết. |
+| `unlock_tests` | `POST problems/{code}/tests/unlock` | Mở khóa để Apply bộ test thay thế. Có thể hủy submission đang chấm trên bộ test đó. |
+
+Ví dụ giá trị `groups`. Khai báo đường dẫn chính xác trong ZIP, theo thứ tự chạy.
+Với `sum`, `weight` là trọng số tương đối của test trong nhóm và mặc định là 1.
+Số nhóm trong cấu hình kỳ vọng bắt đầu từ 1.
+
+```json
+[
+  {"points": 30, "mode": "sum", "tests": [
+    {"input": "small/01.in", "output": "small/01.out", "weight": 1}
+  ]},
+  {"points": 70, "mode": "min", "tests": [
+    {"input": "large/02.in", "output": "large/02.out"}
+  ]}
+]
+```
+
+Ví dụ một phần tử của `sources`:
+
+```json
+{
+  "filename": "reference.py",
+  "source": "print(input())",
+  "language": "PY3",
+  "overall": "AC",
+  "subtasks": {"1": "AC", "2": "AC"}
+}
+```
+
+Sau khi Apply thành công, ClueOJ khóa bộ test và tạo manifest. Judge dùng
+filesystem chung nhận thông báo cập nhật từ external-storage. Với local setup
+không có storage, gọi `POST /update/problems` qua địa chỉ private theo
+[hướng dẫn triển khai judge](judge-deployment.md#local-chưa-bật-external-storage).
+Judge remote tiếp tục dùng cơ chế đồng bộ manifest của ClueOJ.
+
+Poll báo cáo tới khi `finished` là `true`. Đọc `dispatch_error` nếu lượt chấm
+chưa tiến triển. Thay layout nhóm có thể làm kỳ vọng theo nhóm của source cũ
+hết hiệu lực. Có thể cập nhật kỳ vọng đó trong giao diện Invocations. Bản đầu
+nhận bộ test tĩnh đã tạo sẵn và dùng checker/grader hiện có của bài.

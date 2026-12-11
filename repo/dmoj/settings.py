@@ -298,6 +298,11 @@ else:
                 ('judge.Ticket', 'fa-bell'),
                 ('judge.Notification', 'fa-envelope-o'),
                 {
+                    'model': 'judge.MCPToken',
+                    'icon': 'fa-plug',
+                    'children': ['judge.MCPRequestLog'],
+                },
+                {
                     'model': 'auth.User',
                     'icon': 'fa-user',
                     'children': [

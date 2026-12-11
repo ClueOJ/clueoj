@@ -2,7 +2,6 @@ import json
 import mimetypes
 import os
 import uuid
-from contextlib import ExitStack
 from itertools import chain
 from zipfile import BadZipfile, ZipFile
 
@@ -11,7 +10,6 @@ from django.contrib.auth.decorators import login_required
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
-from django.db import transaction
 from django.forms import BaseModelFormSet, BooleanField, CharField, ChoiceField, Form, HiddenInput, ModelChoiceField, \
     ModelForm, NumberInput, RadioSelect, Select, Textarea, formset_factory
 from django.http import Http404, HttpResponse, HttpResponseRedirect, JsonResponse
@@ -25,17 +23,16 @@ from django.views.generic import DetailView
 
 from judge.forms import FREE_ORGANIZATION_PLAN_MESSAGE
 from judge.highlight_code import highlight_code
-from judge.models import Language, Problem, ProblemData, ProblemTestCase, ProblemTestDataUsage, Submission, \
+from judge.models import Language, Problem, ProblemData, ProblemTestCase, Submission, \
     problem_data_storage
 from judge.models.problem_data import CUSTOM_CHECKERS, IO_METHODS
-from judge.utils.problem_data import (ProblemDataCompiler, ProblemDataError, clear_inactive_problem_data,
-                                      has_applied_empty_tests, problem_data_lock, rollback_problem_data_files)
-from judge.utils.test_data_lock import locked_problem, require_editing, unlock_tests
-from judge.utils import test_data_lock
 from judge.utils.batch_scoring import editable_batch_policies, save_batch_policies
 from judge.utils.conservative import dependency_context, save_dependencies
+from judge.utils.problem_data import (ProblemDataCompiler, ProblemDataError, clear_inactive_problem_data,
+                                      has_applied_empty_tests)
+from judge.utils.problem_data_apply import archived_test_data_usage, edit_problem_data, finish_problem_data_apply
 from judge.utils.problem_mirror import get_mirrorable_source_queryset, test_data_source, validate_mirror_source_for_target
-from judge.utils.problem_test_data_usage import save_test_data_usage
+from judge.utils.test_data_lock import unlock_tests
 from judge.utils.unicode import utf8text
 from judge.utils.views import TitleMixin, add_file_response, generic_message
 from judge.views.problem import ProblemMixin
@@ -674,19 +671,7 @@ class ProblemDataView(TitleMixin, ProblemManagerMixin):
         return test_data_source(self.object)
 
     def _archived_usage(self):
-        """Return the usage row when local test data is cleared but a READY R2 snapshot exists."""
-        if not getattr(settings, 'STORAGE_PLATFORM_ENABLED', False):
-            return None
-        from judge.models.storage import StorageProblemUsage
-        target = self._storage_target()
-        if has_applied_empty_tests(target):
-            return None
-        usage = StorageProblemUsage.objects.filter(
-            problem_id=target.pk, catalog_state='present', local_status='missing',
-        ).first()
-        if usage is not None and (usage.r2_status or '').upper() == 'READY':
-            return usage
-        return None
+        return archived_test_data_usage(self._storage_target())
 
     def _restore_archived_storage(self, request):
         from judge.tasks.storage import storage_sync_after_restore
@@ -732,7 +717,6 @@ class ProblemDataView(TitleMixin, ProblemManagerMixin):
         return True
 
     def post(self, request, *args, **kwargs):
-        from judge.utils.subtask_scoring import test_data_edit
         problem = get_object_or_404(Problem, code=kwargs.get(self.slug_url_kwarg))
         if problem.is_blocked_by_free_organization_plan(request.user):
             return generic_message(request, _('Free organization plan'), FREE_ORGANIZATION_PLAN_MESSAGE, status=403)
@@ -760,42 +744,15 @@ class ProblemDataView(TitleMixin, ProblemManagerMixin):
             return generic_message(request, _('Test data not applied'), _(
                 'The test data is archived. Restore it from R2 before editing tests or changing batch scoring.'),
                 status=409)
-        # Retry abort delivery before taking DB/file locks. A failed send cannot open the gate.
-        if not problem.is_locked:
-            test_data_lock.abort_test_submissions(problem.pk)
         try:
-            with ExitStack() as files, locked_problem(problem.pk) as current:
-                require_editing(current)
-                if writes_files:
-                    files.enter_context(problem_data_lock('problem:%s' % problem.pk, timeout=0))
-                    files.enter_context(rollback_problem_data_files(current))
-                    # Keep rollback available through DB commit, then release the file lock
-                    # before storage notifications and other commit callbacks.
-                    transaction.on_commit(files.close)
-                with test_data_edit([problem.pk]):
-                    response = self._post(request, *args, **kwargs)
-                    if isinstance(response, HttpResponseRedirect):
-                        applied = Problem.objects.get(pk=problem.pk)
-                        data = ProblemData.objects.filter(problem=applied).first()
-                        scoring_only = getattr(self, '_scoring_only', False)
-                        if not scoring_only and not getattr(self, '_data_source_only', False) and data and data.feedback:
-                            raise ValidationError(data.feedback)
-                        if not (applied.is_manually_managed or applied.is_mirror or applied.has_external_problem):
-                            if data and data.tests_applied_empty:
-                                # Compile removed init.yml and invalidated the old manifest.
-                                # Keep the admission gate closed until there are tests to judge.
-                                save_test_data_usage(applied, data)
-                                return response
-                            if not scoring_only and not (data and data.has_yml()):
-                                raise ValidationError(_('Define valid test cases before applying the test data.'))
-                        from judge.utils.remote_data import publish_manifest
-                        manifest = publish_manifest(applied)
-                        if getattr(self, '_data_source_only', False):
-                            ProblemTestDataUsage.objects.filter(problem=applied).delete()
-                        elif not scoring_only and not save_test_data_usage(applied, data, manifest):
-                            ProblemTestDataUsage.objects.filter(problem=applied).delete()
-                        Problem.objects.filter(pk=problem.pk).update(is_locked=True)
-                    return response
+            with edit_problem_data(problem, writes_files=writes_files):
+                response = self._post(request, *args, **kwargs)
+                if isinstance(response, HttpResponseRedirect):
+                    finish_problem_data_apply(
+                        Problem.objects.get(pk=problem.pk), scoring_only=getattr(self, '_scoring_only', False),
+                        data_source_only=getattr(self, '_data_source_only', False),
+                    )
+                return response
         except (ValidationError, ProblemDataError, BadZipfile, OSError) as exc:
             if isinstance(exc, ValidationError):
                 message = ' '.join(exc.messages)
