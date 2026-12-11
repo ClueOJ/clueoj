@@ -1,0 +1,11 @@
+{% extends "admin/base_site.html" %}
+{% load i18n %}
+
+{% block content %}
+  <p>{% blocktranslate with name=token.name %}Copy the token for {{ name }} now. The secret is shown once.{% endblocktranslate %}</p>
+  <p><label for="mcp-token-secret">{% translate "MCP token" %}</label></p>
+  <p><input id="mcp-token-secret" class="vLargeTextField" type="text" value="{{ secret }}"
+           readonly spellcheck="false" autocomplete="off"></p>
+  <p>{% translate "Use it in CLUEOJ_AUTHORING_TOKEN or the X-ClueOJ-Authoring-Token header." %}</p>
+  <p><a href="{% url 'admin:judge_mcptoken_changelist' %}">{% translate "Back to MCP" %}</a></p>
+{% endblock %}

@@ -20,6 +20,7 @@ from judge.views import TitledTemplateView, api, blog, comment, contests, exams,
     storage_admin, submission, tasks, ticket, two_factor, user, widgets
 from judge.views import batch_submit, conservative, exam_offline, import_users, invocations, notification, \
     organization_notifications, problem_test_data_usage
+from judge.views.api import authoring
 from judge.views.problem_data import ProblemDataView, ProblemSubmissionDiff, \
     problem_data_archive, problem_data_file, problem_init_view, search_external_problems, verify_external_problem
 from judge.views.register import ActivationView, RegistrationView
@@ -384,6 +385,17 @@ urlpatterns = [
     path('status/storage/', storage_admin.StorageAdminOverview.as_view(), name='status_storage'),
     path('status/test-data/', problem_test_data_usage.TestDataUsage.as_view(), name='status_test_data_usage'),
     path('status/storage/orgs/', problem_test_data_usage.TestDataUsage.as_view(), name='status_storage_orgs'),
+
+    path('api/authoring/v1/', include([
+        path('problems', authoring.create_draft, name='authoring_create_draft'),
+        path('problems/<str:code>', authoring.get_draft, name='authoring_get_draft'),
+        path('problems/<str:code>/tests', authoring.upload_tests, name='authoring_apply_tests'),
+        path('problems/<str:code>/tests/unlock', authoring.unlock_draft_tests, name='authoring_unlock_tests'),
+        path('problems/<str:code>/sources', authoring.add_sources, name='authoring_add_sources'),
+        path('problems/<str:code>/invocations', authoring.run, name='authoring_run_invocation'),
+        path('problems/<str:code>/invocations/<uuid:invocation_id>', authoring.invocation_report,
+             name='authoring_invocation_report'),
+    ])),
 
     path('api/v2/', include([
         path('contests', api.api_v2.APIContestList.as_view()),

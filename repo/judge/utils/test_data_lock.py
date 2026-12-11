@@ -52,10 +52,12 @@ def abort_test_submissions(problem_id):
         logger.warning('Could not deliver test editor abort for problem %s', problem_id, exc_info=True)
 
 
-def unlock_tests(problem_id):
+def unlock_tests(problem_id, *, check_problem=None):
     from judge.models import Problem, Submission
 
     with locked_problem(problem_id) as problem:
+        if check_problem is not None:
+            check_problem(problem)
         if problem.subtask_tests_locked:
             from judge.utils.subtask_scoring import LOCKED_MESSAGE
             raise ValidationError(LOCKED_MESSAGE)

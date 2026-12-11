@@ -94,14 +94,19 @@ def validate_expectations(overall, subtasks, layout):
             'Subtask expectations do not match the current test groups. Reload and configure them again.'))
 
 
-def upload_sources(user, problem, uploads):
+def upload_sources(user, problem, uploads, *, configurations=None, check_problem=None):
     require_invocations(user, problem)
     if not uploads:
         raise ValidationError(_('Select source files to upload.'))
-    paths = []
+    paths, sources = [], []
     try:
         with locked_problem(problem.pk) as problem:
             require_invocations(user, problem)
+            if check_problem is not None:
+                check_problem(problem)
+            if configurations is not None:
+                languages = {language.key: language for language in invocation_languages(problem)}
+                layout = full_layout(problem)
             for upload in uploads:
                 if upload.size > 262144:
                     raise ValidationError(_('Source file is too large.'))
@@ -114,15 +119,27 @@ def upload_sources(user, problem, uploads):
                     raise ValidationError(_('A source file named "%(name)s" already exists in this problem.'),
                                           params={'name': filename})
                 source = decode_source(upload.read(262145))
-                item = ProblemInvocationSource(problem=problem, filename=filename, uploaded_by=user,
-                                               language=default_language(problem, filename))
+                item = ProblemInvocationSource(problem=problem, filename=filename, uploaded_by=user)
+                if configurations is None:
+                    item.language = default_language(problem, filename)
+                else:
+                    config = configurations[filename]
+                    item.language = languages.get(config['language'])
+                    if item.language is None:
+                        raise ValidationError(_('Select a supported language allowed for this problem.'))
+                    validate_expectations(config['overall'], config['subtasks'], layout)
+                    item.expected_overall = config['overall']
+                    item.expected_subtasks = config['subtasks']
+                    item.expected_layout = layout if item.expected_subtasks else []
                 item.path = write_source(problem.pk, item.pk, filename, source)
                 paths.append(item.path)
                 item.save()
+                sources.append(item)
     except Exception:
         for path in paths:
             delete_source(path)
         raise
+    return sources
 
 
 def update_source(user, problem, source_id, language_id, overall, subtasks, upload=None):
@@ -256,7 +273,7 @@ def enqueue_invocation(invocation_id):
             dispatch_error=_('Could not send to the judging queue. Use Retry dispatch.'))
 
 
-def create_invocation(user, problem, source_ids, request_key):
+def create_invocation(user, problem, source_ids, request_key, *, check_problem=None):
     require_invocations(user, problem)
     try:
         request_key = uuid.UUID(str(request_key))
@@ -270,6 +287,8 @@ def create_invocation(user, problem, source_ids, request_key):
         profile = Profile.objects.select_for_update().get(user=user)
         with locked_problem(problem.pk) as problem:
             require_invocations(user, problem)
+            if check_problem is not None:
+                check_problem(problem)
             existing = ProblemInvocation.objects.filter(request_key=request_key).first()
             if existing:
                 if existing.created_by_id != user.pk or existing.problem_id != problem.pk:
