@@ -9,6 +9,8 @@ from django.utils.translation import gettext_lazy as _
 class MCPAction(models.TextChoices):
     CREATE_DRAFT = 'create_draft', _('Create draft')
     READ_DRAFT = 'read_draft', _('Read draft')
+    READ_TAXONOMY = 'read_taxonomy', _('List problem groups and types')
+    UPDATE_DRAFT = 'update_draft', _('Update draft group, types and points')
     APPLY_TESTS = 'apply_tests', _('Apply test data')
     UNLOCK_TESTS = 'unlock_tests', _('Unlock test data')
     ADD_SOURCES = 'add_sources', _('Upload invocation sources')

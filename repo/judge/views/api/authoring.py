@@ -16,9 +16,9 @@ from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_exempt
 
-from judge.models import MCPAction, Problem, ProblemDataManifest, ProblemInvocation
+from judge.models import MCPAction, Problem, ProblemDataManifest, ProblemGroup, ProblemInvocation, ProblemType
 from judge.utils.authoring import (AuthoringConflict, apply_test_data, check_authoring_problem, check_fields,
-                                   configure_sources, create_problem_draft)
+                                   configure_sources, create_problem_draft, update_problem_draft)
 from judge.utils.invocation_report import build_report
 from judge.utils.invocations import create_invocation, full_layout
 from judge.utils.mcp import find_token, record_request
@@ -123,13 +123,26 @@ def describe_test_data(problem):
             'remote_ready': bool(manifest and manifest.sha256 and manifest.ready_sha256 == manifest.sha256)}
 
 
+def describe_draft_metadata(problem):
+    return {'code': problem.code, 'name': problem.name, 'group_id': problem.group_id, 'points': problem.points,
+            'type_ids': list(problem.types.order_by('pk').values_list('pk', flat=True))}
+
+
+@authoring_endpoint('GET', MCPAction.READ_TAXONOMY)
+def list_taxonomy(request, user):
+    return JsonResponse({
+        'groups': list(ProblemGroup.objects.order_by('full_name', 'pk').values('id', 'name', 'full_name')),
+        'types': list(ProblemType.objects.order_by('full_name', 'pk').values('id', 'name', 'full_name')),
+    })
+
+
 @authoring_endpoint('POST', MCPAction.CREATE_DRAFT)
 def create_draft(request, user):
     payload = json_body(request)
     if isinstance(payload, dict):
         request.mcp_problem_code = payload.get('code')
     problem = create_problem_draft(user, payload)
-    return JsonResponse({'code': problem.code, 'name': problem.name, 'is_public': problem.is_public,
+    return JsonResponse({**describe_draft_metadata(problem), 'is_public': problem.is_public,
                          'curators': list(problem.curators.order_by('user__username').values_list(
                              'user__username', flat=True))}, status=201)
 
@@ -137,10 +150,16 @@ def create_draft(request, user):
 @authoring_endpoint('GET', MCPAction.READ_DRAFT)
 def get_draft(request, user, code):
     problem = load_draft(code)
-    return JsonResponse({'code': problem.code, 'name': problem.name,
+    return JsonResponse({**describe_draft_metadata(problem),
                          'test_data': describe_test_data(problem),
                          'sources': [describe_source(source) for source in
                                      problem.invocation_sources.select_related('language')]})
+
+
+@authoring_endpoint('PATCH', MCPAction.UPDATE_DRAFT)
+def update_draft(request, user, code):
+    problem = update_problem_draft(user, load_draft(code), json_body(request))
+    return JsonResponse(describe_draft_metadata(problem))
 
 
 @authoring_endpoint('POST', MCPAction.APPLY_TESTS)

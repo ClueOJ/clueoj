@@ -69,22 +69,41 @@ def call_api(method, path, **kwargs):
     return result
 
 
+@mcp.tool(annotations=read_only, structured_output=True)
+def list_problem_taxonomy() -> dict[str, Any]:
+    """List problem groups and types with IDs, short names and full names."""
+    return call_api('GET', 'taxonomy')
+
+
 @mcp.tool(structured_output=True)
 def create_problem_draft(code: str, name: str, description: str, time_limit: float = 1,
                          memory_limit: int = 65536, points: float = 10, partial: bool = True,
-                         languages: list[str] | None = None) -> dict[str, Any]:
-    """Create a private draft. The description is Markdown and memory_limit is in KiB."""
+                         languages: list[str] | None = None, group_id: int | None = None,
+                         type_ids: list[int] | None = None) -> dict[str, Any]:
+    """Create a private draft with a Markdown description and memory_limit in KiB.
+
+    Choose optional group_id and type_ids from list_problem_taxonomy.
+    """
     data = {'code': code, 'name': name, 'description': description, 'time_limit': time_limit,
             'memory_limit': memory_limit, 'points': points, 'partial': partial}
-    if languages is not None:
-        data['languages'] = languages
+    optional = {'languages': languages, 'group_id': group_id, 'type_ids': type_ids}
+    data.update({key: value for key, value in optional.items() if value is not None})
     return call_api('POST', 'problems', json=data)
 
 
 @mcp.tool(annotations=read_only, structured_output=True)
 def get_problem_draft(code: str) -> dict[str, Any]:
-    """Read the draft's test groups, test lock, and configured invocation sources."""
+    """Read a draft's group ID, type IDs, problem points, test layout and invocation sources."""
     return call_api('GET', problem_path(code))
+
+
+@mcp.tool(annotations=ToolAnnotations(idempotent_hint=True), structured_output=True)
+def update_problem_draft(code: str, group_id: int | None = None, type_ids: list[int] | None = None,
+                         points: float | None = None) -> dict[str, Any]:
+    """Update a draft's group, types or problem points. Omit fields to keep their values. [] clears types."""
+    updates = {'group_id': group_id, 'type_ids': type_ids, 'points': points}
+    data = {key: value for key, value in updates.items() if value is not None}
+    return call_api('PATCH', problem_path(code) + '/metadata', json=data)
 
 
 @mcp.tool(structured_output=True)

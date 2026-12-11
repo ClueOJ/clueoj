@@ -51,13 +51,20 @@ python -m venv .venv-authoring
 
 | MCP tool | HTTP dưới `/api/authoring/v1/` | Dữ liệu |
 |---|---|---|
-| `create_problem_draft` | `POST problems` | JSON có `code`, `name`, `description` (Markdown). Có thể đặt `time_limit` theo giây, `memory_limit` theo KiB, `points`, `partial` và `languages` theo mã runtime. |
-| `get_problem_draft` | `GET problems/{code}` | Trạng thái bộ test, manifest, layout nhóm và ID các source đã lưu. |
+| `list_problem_taxonomy` | `GET taxonomy` | Tra nhóm bài và dạng đề kèm `id`, `name` và `full_name`. Cần quyền `read_taxonomy`. |
+| `create_problem_draft` | `POST problems` | JSON có `code`, `name`, `description` (Markdown). Tùy chọn `time_limit` theo giây, `memory_limit` theo KiB, `points`, `partial`, `languages`, `group_id` và `type_ids`. |
+| `get_problem_draft` | `GET problems/{code}` | `group_id`, `type_ids`, `points`, trạng thái bộ test, manifest, layout nhóm và ID các source đã lưu. |
+| `update_problem_draft` | `PATCH problems/{code}/metadata` | JSON có ít nhất một trong `group_id`, `type_ids` và `points`. Cần quyền `update_draft`. |
 | `apply_test_data` | `POST problems/{code}/tests` | MCP nhận `zip_path` trên máy chạy MCP. HTTP nhận multipart gồm file `test_archive` và chuỗi JSON `groups`. |
 | `configure_invocation_sources` | `POST problems/{code}/sources` | JSON có mảng `sources`. Mỗi phần tử gồm `filename`, `source`, `language`, `overall` và tùy chọn `subtasks`. |
 | `run_invocation` | `POST problems/{code}/invocations` | JSON có `source_ids` và UUID `request_key`. Gửi lại cùng khóa cho cùng lượt chạy để nhận lại ID cũ. Lượt chạy chủ động mới dùng UUID mới. |
 | `get_invocation_report` | `GET problems/{code}/invocations/{id}` | Trạng thái, đối chiếu kỳ vọng toàn bài và từng nhóm, lỗi biên dịch hoặc dispatch. Dùng `offset` và `limit` (tối đa 200) để lấy thêm dòng chi tiết. |
 | `unlock_tests` | `POST problems/{code}/tests/unlock` | Mở khóa để Apply bộ test thay thế. Có thể hủy submission đang chấm trên bộ test đó. |
+
+Để chọn Nhóm bài và Dạng đề, lấy ID từ `groups` và `types` trong kết quả
+`list_problem_taxonomy`. Gửi một `group_id` và danh sách `type_ids` khi tạo
+hoặc sửa bài nháp. Gửi `type_ids: []` để bỏ hết Dạng đề. Khi sửa, bot chỉ
+cần gửi các trường muốn đổi. `points` là Điểm của bài.
 
 Ví dụ giá trị `groups`. Khai báo đường dẫn chính xác trong ZIP, theo thứ tự chạy.
 Với `sum`, `weight` là trọng số tương đối của test trong nhóm và mặc định là 1.
