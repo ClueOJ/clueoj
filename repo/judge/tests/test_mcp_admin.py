@@ -35,7 +35,7 @@ class MCPAdminTests(TestCase):
         self.assertContains(self.client.get(tokens_url), reverse('admin:judge_mcprequestlog_changelist'))
         response = self.client.post(reverse('admin:judge_mcptoken_add'), {
             'name': 'QA client', 'owner': self.admin.pk,
-            'scopes': [MCPAction.READ_DRAFT, MCPAction.READ_REPORT],
+            'scopes': [MCPAction.READ_DRAFT, MCPAction.READ_REPORT, MCPAction.UPLOAD_IMAGE],
             'expires_at_0': '2099-01-01', 'expires_at_1': '10:00:00',
             '_save': 'Save',
         })
@@ -45,7 +45,7 @@ class MCPAdminTests(TestCase):
                                  response.content.decode()).group(1))
         token = MCPToken.objects.get(name='QA client')
         self.assertEqual(token.owner, self.admin)
-        self.assertCountEqual(token.scopes, [MCPAction.READ_DRAFT, MCPAction.READ_REPORT])
+        self.assertCountEqual(token.scopes, [MCPAction.READ_DRAFT, MCPAction.READ_REPORT, MCPAction.UPLOAD_IMAGE])
         self.assertEqual(token.secret_digest, secret_digest(secret))
         self.assertNotContains(self.client.get(tokens_url), secret)
         self.assertNotContains(self.client.get(reverse('admin:judge_mcptoken_change', args=[token.pk])), secret)

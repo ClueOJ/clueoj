@@ -388,6 +388,7 @@ urlpatterns = [
 
     path('api/authoring/v1/', include([
         path('taxonomy', authoring.list_taxonomy, name='authoring_list_taxonomy'),
+        path('images', authoring.upload_image, name='authoring_upload_image'),
         path('problems', authoring.create_draft, name='authoring_create_draft'),
         path('problems/<str:code>', authoring.get_draft, name='authoring_get_draft'),
         path('problems/<str:code>/metadata', authoring.update_draft, name='authoring_update_draft'),
