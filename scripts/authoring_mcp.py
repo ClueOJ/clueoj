@@ -93,7 +93,10 @@ def create_problem_draft(code: str, name: str, description: str, time_limit: flo
 
 @mcp.tool(annotations=read_only, structured_output=True)
 def get_problem_draft(code: str) -> dict[str, Any]:
-    """Read a draft's name, statement, statement visibility, classification, points, tests and sources."""
+    """Read a draft's name, statement, statement visibility and stored PDF URL.
+
+    The response also includes classification, points, tests and sources.
+    """
     return call_api('GET', problem_path(code))
 
 

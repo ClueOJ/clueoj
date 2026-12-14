@@ -214,11 +214,27 @@ class AuthoringAPITests(TestCase):
         self.assertEqual(cleared.json()['description'], '')
         self.assertIs(cleared.json()['show_statement'], True)
 
+    def test_read_draft_returns_stored_pdf_url(self):
+        problem = self.create()
+        self.token.scopes = [MCPAction.READ_DRAFT]
+        self.token.save(update_fields=['scopes'])
+        url = reverse('authoring_get_draft', args=[self.code])
+        for pdf_url in ('', '/pdf/example.pdf', 'https://example.org/statement.pdf'):
+            with self.subTest(pdf_url=pdf_url):
+                Problem.objects.filter(pk=problem.pk).update(pdf_url=pdf_url)
+                response = self.client.get(url)
+                self.assertEqual(response.status_code, 200, response.content)
+                self.assertEqual(response.json()['pdf_url'], pdf_url)
+        Problem.objects.filter(pk=problem.pk).update(is_organization_private=True)
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 404, response.content)
+        self.assertNotIn('pdf_url', response.json())
+
     def test_invalid_statement_metadata_is_rejected_atomically(self):
         problem = self.create()
         for invalid in ({'name': ' '}, {'name': 'x' * 101}, {'description': 'bad\0text'}, {'description': None},
-                        {'show_statement': '0'}, {'show_statement': 1.0}, {'show_statement': 2}, {'pdf_url': ''},
-                        {'is_organization_private': False}):
+                        {'show_statement': '0'}, {'show_statement': 1.0}, {'show_statement': 2},
+                        {'pdf_url': '/pdf/changed.pdf'}, {'is_organization_private': False}):
             with self.subTest(invalid=invalid):
                 response = self.patch_metadata({'name': 'Changed', 'points': 20, **invalid})
                 self.assertEqual(response.status_code, 400, response.content)
@@ -227,6 +243,7 @@ class AuthoringAPITests(TestCase):
         self.assertEqual(problem.description, self.draft['description'])
         self.assertEqual(problem.points, 10)
         self.assertTrue(problem.show_statement)
+        self.assertEqual(problem.pdf_url, '')
 
     def test_metadata_tools_require_their_own_scopes_and_a_private_draft(self):
         problem = self.create()
