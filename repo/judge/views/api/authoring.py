@@ -152,6 +152,7 @@ def create_draft(request, user):
 def get_draft(request, user, code):
     problem = load_draft(code)
     return JsonResponse({**describe_draft_metadata(problem),
+                         'pdf_url': problem.pdf_url,
                          'test_data': describe_test_data(problem),
                          'sources': [describe_source(source) for source in
                                      problem.invocation_sources.select_related('language')]})
