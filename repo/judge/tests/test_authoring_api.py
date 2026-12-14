@@ -13,6 +13,7 @@ from django.core.signing import dumps
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
+from PIL import Image
 
 from judge.models import (Language, MCPAction, MCPRequestLog, MCPToken, Problem, ProblemData, ProblemInvocation,
                           Submission, problem_data_storage)
@@ -122,6 +123,46 @@ class AuthoringAPITests(TestCase):
         self.assertCountEqual(problem.curators.values_list('user__username', flat=True),
                               [self.actor.username, self.other_superuser.username])
         self.assertEqual(self.post_json('authoring_create_draft', self.draft).status_code, 409)
+
+    def test_upload_image_uses_internal_martor_storage(self):
+        url = reverse('authoring_upload_image')
+        self.token.scopes = [MCPAction.UPLOAD_IMAGE]
+        self.token.save(update_fields=['scopes'])
+        image = io.BytesIO()
+        Image.new('RGB', (2, 2)).save(image, format='PNG')
+        with tempfile.TemporaryDirectory() as media, self.settings(
+                MEDIA_ROOT=media, MARTOR_UPLOAD_URL_PREFIX='/martor', MARTOR_UPLOAD_MEDIA_DIR='martor'):
+            response = self.client.post(url, {'image': SimpleUploadedFile('figure.png', image.getvalue(), 'image/png')})
+            self.assertEqual(response.status_code, 201, response.content)
+            link = response.json()['url']
+            self.assertRegex(link, r'^/martor/[a-f0-9-]{36}\.png$')
+            self.assertEqual((Path(media) / link.lstrip('/')).read_bytes(), image.getvalue())
+        self.assertTrue(MCPRequestLog.objects.filter(token=self.token, action=MCPAction.UPLOAD_IMAGE,
+                                                     status_code=201, problem_code='').exists())
+
+    def test_upload_image_checks_scope_and_rejects_invalid_files(self):
+        url = reverse('authoring_upload_image')
+        self.token.scopes = [MCPAction.READ_DRAFT]
+        self.token.save(update_fields=['scopes'])
+        response = self.client.post(url)
+        self.assertEqual(response.status_code, 403, response.content)
+        self.assertEqual(response.json()['error']['code'], 'scope_required')
+        secret = issue_token(MCPToken(name='Staff image token', owner=self.staff, scopes=[MCPAction.UPLOAD_IMAGE]))
+        response = self.client.post(url, HTTP_X_CLUEOJ_AUTHORING_TOKEN=secret)
+        self.assertEqual(response.status_code, 403, response.content)
+        self.assertEqual(response.json()['error']['code'], 'superuser_required')
+        self.token.scopes = [MCPAction.UPLOAD_IMAGE]
+        self.token.save(update_fields=['scopes'])
+        with tempfile.TemporaryDirectory() as media, self.settings(MEDIA_ROOT=media):
+            response = self.client.post(url, {'image': SimpleUploadedFile('fake.png', b'not an image')})
+            self.assertEqual(response.status_code, 400, response.content)
+            response = self.client.post(url, {'image': [SimpleUploadedFile('a.png', b'a'),
+                                                        SimpleUploadedFile('b.png', b'b')]})
+            self.assertEqual(response.status_code, 400, response.content)
+            with patch('judge.views.api.authoring.IMAGE_UPLOAD_MAX_SIZE', 1):
+                response = self.client.post(url, {'image': SimpleUploadedFile('figure.png', b'12')})
+            self.assertEqual(response.status_code, 413, response.content)
+            self.assertFalse(list(Path(media).iterdir()))
 
     def test_lookup_and_create_with_classification(self):
         group = create_problem_group('practice', full_name='Practice')
@@ -245,7 +286,7 @@ class AuthoringAPITests(TestCase):
         self.assertTrue(problem.show_statement)
         self.assertEqual(problem.pdf_url, '')
 
-    def test_metadata_tools_require_their_own_scopes_and_a_private_draft(self):
+    def test_metadata_tools_require_their_own_scopes_and_reject_organization_private_problems(self):
         problem = self.create()
         changes = {'points': 50, 'name': 'Changed', 'description': 'New statement', 'show_statement': False}
         self.token.scopes = [MCPAction.CREATE_DRAFT, MCPAction.READ_DRAFT]
@@ -254,17 +295,31 @@ class AuthoringAPITests(TestCase):
         self.assertEqual(self.patch_metadata(changes).status_code, 403)
         self.token.scopes = [MCPAction.UPDATE_DRAFT]
         self.token.save(update_fields=['scopes'])
-        Problem.objects.filter(pk=problem.pk).update(is_public=True)
-        self.assertEqual(self.patch_metadata(changes).status_code, 404)
-        Problem.objects.filter(pk=problem.pk).update(is_public=False, is_organization_private=True)
-        self.assertEqual(self.patch_metadata(changes).status_code, 404)
-        Problem.objects.filter(pk=problem.pk).update(is_organization_private=False)
-        problem.organizations.add(create_organization('metadata-org'))
+        Problem.objects.filter(pk=problem.pk).update(is_public=True, is_organization_private=True)
         self.assertEqual(self.patch_metadata(changes).status_code, 404)
         problem.refresh_from_db()
         self.assertEqual(problem.points, 10)
         self.assertEqual(problem.name, self.draft['name'])
         self.assertTrue(problem.show_statement)
+
+    def test_read_and_update_public_problem_with_organization_link(self):
+        problem = self.create()
+        Problem.objects.filter(pk=problem.pk).update(is_public=True)
+        organization = create_organization('metadata-org')
+        problem.organizations.add(organization)
+        self.token.scopes = [MCPAction.READ_DRAFT, MCPAction.UPDATE_DRAFT]
+        self.token.save(update_fields=['scopes'])
+        url = reverse('authoring_get_draft', args=[self.code])
+        self.assertEqual(self.client.get(url).status_code, 200)
+        updates = {'name': 'Public problem', 'description': 'New body', 'points': 20, 'show_statement': False}
+        response = self.patch_metadata(updates)
+        self.assertEqual(response.status_code, 200, response.content)
+        readback = self.client.get(url).json()
+        self.assertEqual({field: readback[field] for field in updates}, updates)
+        problem.refresh_from_db()
+        self.assertTrue(problem.is_public)
+        self.assertFalse(problem.is_organization_private)
+        self.assertEqual(list(problem.organizations.all()), [organization])
 
     def test_audit_records_actions_and_rolls_up_successful_reads(self):
         self.create()
@@ -295,11 +350,13 @@ class AuthoringAPITests(TestCase):
         self.assertEqual(self.client.get(url).status_code, 401)
         self.assertTrue(MCPRequestLog.objects.filter(token=self.token, status_code=401).exists())
 
-    def test_all_problem_operations_reject_organization_membership_even_without_private_flag(self):
+    def test_all_problem_operations_reject_organization_private_problems(self):
         problem = self.create()
         problem.organizations.add(create_organization('authoring-org'))
+        Problem.objects.filter(pk=problem.pk).update(is_public=True, is_organization_private=True)
         routes = [
             ('authoring_get_draft', 'get', [self.code]),
+            ('authoring_update_draft', 'patch', [self.code]),
             ('authoring_apply_tests', 'post', [self.code]),
             ('authoring_unlock_tests', 'post', [self.code]),
             ('authoring_add_sources', 'post', [self.code]),
@@ -309,11 +366,6 @@ class AuthoringAPITests(TestCase):
         for name, method, args in routes:
             with self.subTest(route=name):
                 self.assertEqual(getattr(self.client, method)(reverse(name, args=args)).status_code, 404)
-        problem.organizations.clear()
-        Problem.objects.filter(pk=problem.pk).update(is_public=True)
-        self.assertEqual(self.client.get(reverse('authoring_get_draft', args=[self.code])).status_code, 404)
-        Problem.objects.filter(pk=problem.pk).update(is_public=False, is_organization_private=True)
-        self.assertEqual(self.client.get(reverse('authoring_get_draft', args=[self.code])).status_code, 404)
 
     def test_apply_rolls_back_failed_compilation_and_rejects_unsafe_zip_paths(self):
         problem = self.create()
@@ -327,6 +379,7 @@ class AuthoringAPITests(TestCase):
 
     def test_apply_run_and_read_report_through_api(self):
         problem = self.create()
+        Problem.objects.filter(pk=problem.pk).update(is_public=True)
         applied = self.upload_tests()
         self.assertEqual(applied.status_code, 200, applied.content)
         self.assertTrue(applied.json()['locked'])

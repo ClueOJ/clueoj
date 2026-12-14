@@ -1,8 +1,9 @@
 # Soạn bài nháp bằng API và MCP
 
-API chỉ nhận token soạn bài của superuser đang hoạt động. Mọi bài được truy cập
-qua API phải là bài nháp chấm nội bộ, do OJ quản lý test và không gắn tổ chức.
-Bài mới được tạo với tất cả tài khoản superuser làm curator.
+API dùng token của superuser đang hoạt động. Bài có sẵn do OJ quản lý test
+được xem và sửa khi có `is_organization_private=false`, kể cả bài công khai
+hoặc bài có liên kết tổ chức. Bài mới được tạo riêng tư với tất cả superuser
+làm curator.
 
 ## Quản lý trong Django Admin
 
@@ -11,6 +12,7 @@ chọn chủ token, thời điểm hết hạn và các thao tác được phép
 màn hình cấp token. Cơ sở dữ liệu chỉ lưu giá trị băm. Danh sách MCP hiển thị
 lần dùng gần nhất và có thao tác **Revoke selected MCP tokens** để thu hồi.
 Quyền mới và trạng thái thu hồi áp dụng khi API nhận yêu cầu tiếp theo.
+Chọn **Upload image** (`upload_image`) cho bot cần tải ảnh lên ClueOJ.
 
 **API request log** hiển thị tài khoản, token, thao tác, mã bài, UUID invocation,
 mã HTTP và thời gian xử lý. Mỗi yêu cầu ghi và mỗi lỗi của token xác định được
@@ -52,6 +54,7 @@ python -m venv .venv-authoring
 | MCP tool | HTTP dưới `/api/authoring/v1/` | Dữ liệu |
 |---|---|---|
 | `list_problem_taxonomy` | `GET taxonomy` | Tra nhóm bài và dạng đề kèm `id`, `name` và `full_name`. Cần quyền `read_taxonomy`. |
+| `upload_image` | `POST images` | Dùng `image_path` trên máy chạy MCP. HTTP nhận một file multipart `image`. Trả `url` nội bộ. Cần quyền `upload_image`. |
 | `create_problem_draft` | `POST problems` | JSON có `code`, `name`, `description` (Markdown). Tùy chọn `time_limit` theo giây, `memory_limit` theo KiB, `points`, `partial`, `languages`, `group_id` và `type_ids`. |
 | `get_problem_draft` | `GET problems/{code}` | `name`, `description`, `show_statement`, `pdf_url`, `group_id`, `type_ids`, `points`, trạng thái bộ test, manifest, layout nhóm và ID các source đã lưu. Cần quyền `read_draft`. |
 | `update_problem_draft` | `PATCH problems/{code}/metadata` | JSON có ít nhất một trong `name`, `description`, `show_statement`, `group_id`, `type_ids` và `points`. Cần quyền `update_draft`. |
@@ -63,18 +66,22 @@ python -m venv .venv-authoring
 
 Để chọn Nhóm bài và Dạng đề, lấy ID từ `groups` và `types` trong kết quả
 `list_problem_taxonomy`. Gửi một `group_id` và danh sách `type_ids` khi tạo
-hoặc sửa bài nháp. Gửi `type_ids: []` để bỏ hết Dạng đề. Khi sửa, bot chỉ
+hoặc sửa bài đã có. Gửi `type_ids: []` để bỏ hết Dạng đề. Khi sửa, bot chỉ
 cần gửi các trường muốn đổi. `points` là Điểm của bài.
 
-Với bài nháp đã có, `name` đặt tên bài và `description` thay nội dung Markdown.
+Với bài đã có, `name` đặt tên bài và `description` thay nội dung Markdown.
 Gửi `description=""` để xoá nội dung đề. `show_statement` nhận `true` hoặc `1`
 để hiện đề, `false` hoặc `0` để ẩn đề. `get_problem_draft` trả giá trị boolean
-cùng tên và nội dung đã lưu. Bài phải có `is_public=false`,
-`is_organization_private=false` và không gắn tổ chức.
+cùng tên và nội dung đã lưu. Bot dùng các quyền `read_draft` và `update_draft`
+cho cả bài công khai lẫn bài nháp đủ phạm vi.
 
 `get_problem_draft` trả `pdf_url` cho token có quyền `read_draft`. Trường này chỉ
 đọc và chứa nguyên giá trị đã lưu. Giá trị `""` nghĩa là bài chưa có PDF. Với
 đường dẫn tương đối, dùng URL gốc của OJ để lấy URL đầy đủ.
+
+Để chèn ảnh, gọi `upload_image` với `image_path` của một file PNG, JPEG hoặc
+GIF tối đa 10 MiB. OJ lưu ảnh bằng kho Martor hiện có và trả đường dẫn như
+`/martor/<uuid>.png`. Chèn `![Sơ đồ](/martor/<uuid>.png)` vào `description`.
 
 Ví dụ tham số cho `update_problem_draft`.
 

@@ -1,4 +1,4 @@
-"""Token-authenticated JSON API for ClueOJ draft authoring."""
+"""Token-authenticated JSON API for ClueOJ problem authoring."""
 
 import json
 import logging
@@ -7,6 +7,7 @@ from time import monotonic
 from zipfile import BadZipFile
 
 from django import forms
+from django.conf import settings
 from django.core.exceptions import RequestDataTooBig, ValidationError
 from django.db import DatabaseError
 from django.http import Http404, JsonResponse
@@ -24,8 +25,11 @@ from judge.utils.invocations import create_invocation, full_layout
 from judge.utils.mcp import find_token, record_request
 from judge.utils.problem_data import ProblemDataError
 from judge.utils.test_data_lock import unlock_tests
+from judge.views.widgets import save_martor_image
 
 logger = logging.getLogger(__name__)
+IMAGE_UPLOAD_MAX_SIZE = 10 * 1024 * 1024
+IMAGE_UPLOAD_EXTENSIONS = {'PNG': '.png', 'JPEG': '.jpg', 'GIF': '.gif'}
 
 
 def error(status, code, message, *, details=None):
@@ -40,7 +44,7 @@ def call_authoring_view(view, method, request, user, *args, **kwargs):
     try:
         return view(request, user, *args, **kwargs)
     except Http404:
-        return error(404, 'not_found', 'The requested draft or invocation was not found.')
+        return error(404, 'not_found', 'The requested problem or invocation was not found.')
     except RequestDataTooBig:
         return error(413, 'request_too_large', 'The request exceeds ClueOJ’s upload limits.')
     except (ValueError, RecursionError, MultiPartParserError):
@@ -56,7 +60,7 @@ def call_authoring_view(view, method, request, user, *args, **kwargs):
         return error(400, 'invalid_test_data', exc.message)
     except OSError:
         logger.exception('Could not access files for a ClueOJ authoring API operation')
-        return error(409, 'files_unavailable', 'The draft files are busy or unavailable.')
+        return error(409, 'files_unavailable', 'The files are busy or unavailable.')
 
 
 def authoring_endpoint(method, action):
@@ -105,7 +109,7 @@ def json_body(request):
     return json.loads(request.body)
 
 
-def load_draft(code):
+def load_problem(code):
     problem = get_object_or_404(Problem, code=code)
     check_authoring_problem(problem)
     return problem
@@ -123,7 +127,7 @@ def describe_test_data(problem):
             'remote_ready': bool(manifest and manifest.sha256 and manifest.ready_sha256 == manifest.sha256)}
 
 
-def describe_draft_metadata(problem):
+def describe_problem_metadata(problem):
     return {'code': problem.code, 'name': problem.name, 'description': problem.description,
             'show_statement': problem.show_statement, 'group_id': problem.group_id, 'points': problem.points,
             'type_ids': list(problem.types.order_by('pk').values_list('pk', flat=True))}
@@ -137,21 +141,38 @@ def list_taxonomy(request, user):
     })
 
 
+@authoring_endpoint('POST', MCPAction.UPLOAD_IMAGE)
+def upload_image(request, user):
+    if request.content_type != 'multipart/form-data' or request.POST or set(request.FILES) != {'image'}:
+        raise ValidationError('Send one image file as multipart/form-data.')
+    images = request.FILES.getlist('image')
+    if len(images) != 1:
+        raise ValidationError('Send one image file as multipart/form-data.')
+    if images[0].size > IMAGE_UPLOAD_MAX_SIZE:
+        raise RequestDataTooBig()
+    image = forms.ImageField().clean(images[0])
+    extension = IMAGE_UPLOAD_EXTENSIONS.get(image.image.format)
+    if extension not in settings.MARTOR_UPLOAD_SAFE_EXTS:
+        raise ValidationError('Upload a PNG, JPEG or GIF image.')
+    image.name = 'image' + extension
+    return JsonResponse({'url': save_martor_image(image)}, status=201)
+
+
 @authoring_endpoint('POST', MCPAction.CREATE_DRAFT)
 def create_draft(request, user):
     payload = json_body(request)
     if isinstance(payload, dict):
         request.mcp_problem_code = payload.get('code')
     problem = create_problem_draft(user, payload)
-    return JsonResponse({**describe_draft_metadata(problem), 'is_public': problem.is_public,
+    return JsonResponse({**describe_problem_metadata(problem), 'is_public': problem.is_public,
                          'curators': list(problem.curators.order_by('user__username').values_list(
                              'user__username', flat=True))}, status=201)
 
 
 @authoring_endpoint('GET', MCPAction.READ_DRAFT)
 def get_draft(request, user, code):
-    problem = load_draft(code)
-    return JsonResponse({**describe_draft_metadata(problem),
+    problem = load_problem(code)
+    return JsonResponse({**describe_problem_metadata(problem),
                          'pdf_url': problem.pdf_url,
                          'test_data': describe_test_data(problem),
                          'sources': [describe_source(source) for source in
@@ -160,13 +181,13 @@ def get_draft(request, user, code):
 
 @authoring_endpoint('PATCH', MCPAction.UPDATE_DRAFT)
 def update_draft(request, user, code):
-    problem = update_problem_draft(user, load_draft(code), json_body(request))
-    return JsonResponse(describe_draft_metadata(problem))
+    problem = update_problem_draft(user, load_problem(code), json_body(request))
+    return JsonResponse(describe_problem_metadata(problem))
 
 
 @authoring_endpoint('POST', MCPAction.APPLY_TESTS)
 def upload_tests(request, user, code):
-    problem = load_draft(code)
+    problem = load_problem(code)
     if (request.content_type != 'multipart/form-data' or set(request.FILES) != {'test_archive'} or
             set(request.POST) != {'groups'} or len(request.FILES.getlist('test_archive')) != 1 or
             len(request.POST.getlist('groups')) != 1):
@@ -178,7 +199,7 @@ def upload_tests(request, user, code):
 
 @authoring_endpoint('POST', MCPAction.UNLOCK_TESTS)
 def unlock_draft_tests(request, user, code):
-    problem = load_draft(code)
+    problem = load_problem(code)
     try:
         aborted = unlock_tests(problem.pk, check_problem=check_authoring_problem)
     except ValidationError as exc:
@@ -188,7 +209,7 @@ def unlock_draft_tests(request, user, code):
 
 @authoring_endpoint('POST', MCPAction.ADD_SOURCES)
 def add_sources(request, user, code):
-    problem = load_draft(code)
+    problem = load_problem(code)
     payload = json_body(request)
     check_fields(payload, required=('sources',))
     sources = configure_sources(user, problem, payload['sources'])
@@ -197,7 +218,7 @@ def add_sources(request, user, code):
 
 @authoring_endpoint('POST', MCPAction.RUN_INVOCATION)
 def run(request, user, code):
-    problem = load_draft(code)
+    problem = load_problem(code)
     payload = json_body(request)
     check_fields(payload, required=('source_ids', 'request_key'))
     if not isinstance(payload['source_ids'], list):
@@ -210,7 +231,7 @@ def run(request, user, code):
 
 @authoring_endpoint('GET', MCPAction.READ_REPORT)
 def invocation_report(request, user, code, invocation_id):
-    problem = load_draft(code)
+    problem = load_problem(code)
     invocation = get_object_or_404(ProblemInvocation, problem=problem, pk=invocation_id)
     offset = forms.IntegerField(min_value=0).clean(request.GET.get('offset', '0'))
     limit = forms.IntegerField(min_value=0, max_value=200).clean(request.GET.get('limit', '0'))

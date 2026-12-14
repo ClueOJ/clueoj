@@ -37,17 +37,21 @@ def rejudge_submission(request):
     return HttpResponseRedirect(redirect) if redirect else HttpResponse('success', content_type='text/plain')
 
 
-def django_uploader(image):
+def save_martor_image(image):
     ext = os.path.splitext(image.name)[1]
     if ext not in settings.MARTOR_UPLOAD_SAFE_EXTS:
         ext = '.png'
     name = str(uuid.uuid4()) + ext
-    default_storage.save(os.path.join(settings.MARTOR_UPLOAD_MEDIA_DIR, name), image)
+    name = os.path.basename(default_storage.save(os.path.join(settings.MARTOR_UPLOAD_MEDIA_DIR, name), image))
     url_base = getattr(settings, 'MARTOR_UPLOAD_URL_PREFIX',
                        urljoin(settings.MEDIA_URL, settings.MARTOR_UPLOAD_MEDIA_DIR))
     if not url_base.endswith('/'):
         url_base += '/'
-    return json.dumps({'status': 200, 'name': '', 'link': urljoin(url_base, name)})
+    return urljoin(url_base, name)
+
+
+def django_uploader(image):
+    return json.dumps({'status': 200, 'name': '', 'link': save_martor_image(image)})
 
 
 def pdf_statement_uploader(statement):

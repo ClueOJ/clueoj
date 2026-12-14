@@ -1,4 +1,4 @@
-"""Local stdio MCP server for ClueOJ's draft authoring API."""
+"""Local stdio MCP server for ClueOJ's problem authoring API."""
 
 import json
 import os
@@ -76,6 +76,16 @@ def list_problem_taxonomy() -> dict[str, Any]:
 
 
 @mcp.tool(structured_output=True)
+def upload_image(image_path: str) -> dict[str, Any]:
+    """Upload a local PNG, JPEG or GIF image up to 10 MiB and return its ClueOJ URL."""
+    path = Path(image_path).expanduser()
+    if not path.is_file():
+        raise ToolError('image_path must point to a local image file.')
+    with path.open('rb') as image:
+        return call_api('POST', 'images', files={'image': (path.name, image)})
+
+
+@mcp.tool(structured_output=True)
 def create_problem_draft(code: str, name: str, description: str, time_limit: float = 1,
                          memory_limit: int = 65536, points: float = 10, partial: bool = True,
                          languages: list[str] | None = None, group_id: int | None = None,
@@ -93,8 +103,9 @@ def create_problem_draft(code: str, name: str, description: str, time_limit: flo
 
 @mcp.tool(annotations=read_only, structured_output=True)
 def get_problem_draft(code: str) -> dict[str, Any]:
-    """Read a draft's name, statement, statement visibility and stored PDF URL.
+    """Read a problem's name, statement, statement visibility and stored PDF URL.
 
+    Supports public and private problems with is_organization_private=false.
     The response also includes classification, points, tests and sources.
     """
     return call_api('GET', problem_path(code))
@@ -105,8 +116,9 @@ def update_problem_draft(code: str, group_id: int | None = None, type_ids: list[
                          points: float | None = None, name: str | None = None,
                          description: str | None = None,
                          show_statement: StrictBool | Literal[0, 1] | None = None) -> dict[str, Any]:
-    """Update an existing draft's name, Markdown statement, statement visibility, classification or points.
+    """Update an existing problem's name, Markdown statement, visibility, classification or points.
 
+    Supports public and private problems with is_organization_private=false.
     Omit fields to keep their values. An empty description clears the statement text. [] clears types.
     Set show_statement to false or 0 to hide the statement, or true or 1 to show it.
     """
@@ -130,7 +142,7 @@ def apply_test_data(code: str, zip_path: str, groups: list[TestGroup]) -> dict[s
 
 @mcp.tool(annotations=ToolAnnotations(destructive_hint=True), structured_output=True)
 def unlock_tests(code: str) -> dict[str, Any]:
-    """Open a draft for test replacement and abort any submissions still grading its tests."""
+    """Open a problem for test replacement and abort any submissions still grading its tests."""
     return call_api('POST', problem_path(code) + '/tests/unlock')
 
 

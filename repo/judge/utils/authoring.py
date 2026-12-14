@@ -1,4 +1,4 @@
-"""Authoring operations for private, organization-free ClueOJ problems."""
+"""Authoring operations for ClueOJ problems."""
 
 from pathlib import PurePosixPath
 from zipfile import ZipFile
@@ -26,7 +26,7 @@ class AuthoringConflict(ValidationError):
 
 
 def check_authoring_problem(problem):
-    if problem.is_public or problem.is_organization_private or problem.organizations.exists():
+    if problem.is_organization_private:
         raise Http404()
     if problem.is_mirror or problem.has_external_problem or problem.is_manually_managed:
         raise Http404()
@@ -179,7 +179,7 @@ def update_problem_draft(user, problem, data):
         if changes or types_changed:
             reversion.add_to_revision(current)
             reversion.set_user(user)
-            reversion.set_comment('Updated draft metadata via the authoring API')
+            reversion.set_comment('Updated problem metadata via the authoring API')
         return current
 
 
@@ -238,7 +238,7 @@ def apply_test_data(problem, upload, groups):
             raise AuthoringConflict('Restore the archived tests from R2 before replacing them.')
         data = ProblemData.objects.filter(problem=current).first() or ProblemData(problem=current)
         if data.archive_source_problem_id not in (None, current.pk):
-            raise AuthoringConflict('This draft uses an archive owned by another problem.')
+            raise AuthoringConflict('This problem uses an archive owned by another problem.')
         upload.name = 'authoring-tests.zip'
         data.zipfile = upload
         data.archive_source_problem = current
