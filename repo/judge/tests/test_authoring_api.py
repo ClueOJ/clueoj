@@ -16,7 +16,8 @@ from django.utils import timezone
 
 from judge.models import (Language, MCPAction, MCPRequestLog, MCPToken, Problem, ProblemData, ProblemInvocation,
                           Submission, problem_data_storage)
-from judge.models.tests.util import create_organization, create_problem_group, create_problem_type, create_user
+from judge.models.tests.util import (create_organization, create_problem, create_problem_group, create_problem_type,
+                                    create_user)
 from judge.utils.mcp import issue_token, secret_digest
 
 
@@ -185,21 +186,68 @@ class AuthoringAPITests(TestCase):
         self.assertEqual(problem.points, 10)
         self.assertFalse(problem.is_public)
 
+    def test_update_and_read_existing_draft_statement(self):
+        problem = create_problem(self.code, name='Existing draft', description='Original statement.', is_public=False)
+        self.token.scopes = [MCPAction.READ_DRAFT, MCPAction.UPDATE_DRAFT]
+        self.token.save(update_fields=['scopes'])
+        url = reverse('authoring_get_draft', args=[self.code])
+        updates = {'name': 'Tổng hai số', 'description': '    a + b\n\nIn tổng của hai số.', 'show_statement': False}
+        response = self.patch_metadata(updates)
+        self.assertEqual(response.status_code, 200, response.content)
+        for result in (response.json(), self.client.get(url).json()):
+            self.assertEqual({key: result[key] for key in updates}, updates)
+            self.assertIs(result['show_statement'], False)
+        problem.refresh_from_db()
+        self.assertEqual(problem.name, updates['name'])
+        self.assertEqual(problem.description, updates['description'])
+        self.assertFalse(problem.show_statement)
+        self.assertFalse(problem.is_public)
+        self.assertFalse(problem.is_organization_private)
+        self.assertFalse(problem.organizations.exists())
+        for flag in (1, 0, True):
+            response = self.patch_metadata({'show_statement': flag})
+            self.assertEqual(response.status_code, 200, response.content)
+            self.assertIs(response.json()['show_statement'], bool(flag))
+            self.assertEqual(response.json()['description'], updates['description'])
+        cleared = self.patch_metadata({'description': ''})
+        self.assertEqual(cleared.status_code, 200, cleared.content)
+        self.assertEqual(cleared.json()['description'], '')
+        self.assertIs(cleared.json()['show_statement'], True)
+
+    def test_invalid_statement_metadata_is_rejected_atomically(self):
+        problem = self.create()
+        for invalid in ({'name': ' '}, {'name': 'x' * 101}, {'description': 'bad\0text'}, {'description': None},
+                        {'show_statement': '0'}, {'show_statement': 1.0}, {'show_statement': 2}, {'pdf_url': ''},
+                        {'is_organization_private': False}):
+            with self.subTest(invalid=invalid):
+                response = self.patch_metadata({'name': 'Changed', 'points': 20, **invalid})
+                self.assertEqual(response.status_code, 400, response.content)
+        problem.refresh_from_db()
+        self.assertEqual(problem.name, self.draft['name'])
+        self.assertEqual(problem.description, self.draft['description'])
+        self.assertEqual(problem.points, 10)
+        self.assertTrue(problem.show_statement)
+
     def test_metadata_tools_require_their_own_scopes_and_a_private_draft(self):
         problem = self.create()
+        changes = {'points': 50, 'name': 'Changed', 'description': 'New statement', 'show_statement': False}
         self.token.scopes = [MCPAction.CREATE_DRAFT, MCPAction.READ_DRAFT]
         self.token.save(update_fields=['scopes'])
         self.assertEqual(self.client.get(reverse('authoring_list_taxonomy')).status_code, 403)
-        self.assertEqual(self.patch_metadata({'points': 50}).status_code, 403)
+        self.assertEqual(self.patch_metadata(changes).status_code, 403)
         self.token.scopes = [MCPAction.UPDATE_DRAFT]
         self.token.save(update_fields=['scopes'])
         Problem.objects.filter(pk=problem.pk).update(is_public=True)
-        self.assertEqual(self.patch_metadata({'points': 50}).status_code, 404)
-        Problem.objects.filter(pk=problem.pk).update(is_public=False)
+        self.assertEqual(self.patch_metadata(changes).status_code, 404)
+        Problem.objects.filter(pk=problem.pk).update(is_public=False, is_organization_private=True)
+        self.assertEqual(self.patch_metadata(changes).status_code, 404)
+        Problem.objects.filter(pk=problem.pk).update(is_organization_private=False)
         problem.organizations.add(create_organization('metadata-org'))
-        self.assertEqual(self.patch_metadata({'points': 50}).status_code, 404)
+        self.assertEqual(self.patch_metadata(changes).status_code, 404)
         problem.refresh_from_db()
         self.assertEqual(problem.points, 10)
+        self.assertEqual(problem.name, self.draft['name'])
+        self.assertTrue(problem.show_statement)
 
     def test_audit_records_actions_and_rolls_up_successful_reads(self):
         self.create()

@@ -124,7 +124,8 @@ def describe_test_data(problem):
 
 
 def describe_draft_metadata(problem):
-    return {'code': problem.code, 'name': problem.name, 'group_id': problem.group_id, 'points': problem.points,
+    return {'code': problem.code, 'name': problem.name, 'description': problem.description,
+            'show_statement': problem.show_statement, 'group_id': problem.group_id, 'points': problem.points,
             'type_ids': list(problem.types.order_by('pk').values_list('pk', flat=True))}
 
 
