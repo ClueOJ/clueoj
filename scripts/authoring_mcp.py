@@ -11,7 +11,7 @@ import httpx2
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, StrictBool
 
 mcp = MCPServer('ClueOJ Authoring')
 read_only = ToolAnnotations(read_only_hint=True)
@@ -93,15 +93,22 @@ def create_problem_draft(code: str, name: str, description: str, time_limit: flo
 
 @mcp.tool(annotations=read_only, structured_output=True)
 def get_problem_draft(code: str) -> dict[str, Any]:
-    """Read a draft's group ID, type IDs, problem points, test layout and invocation sources."""
+    """Read a draft's name, statement, statement visibility, classification, points, tests and sources."""
     return call_api('GET', problem_path(code))
 
 
 @mcp.tool(annotations=ToolAnnotations(idempotent_hint=True), structured_output=True)
 def update_problem_draft(code: str, group_id: int | None = None, type_ids: list[int] | None = None,
-                         points: float | None = None) -> dict[str, Any]:
-    """Update a draft's group, types or problem points. Omit fields to keep their values. [] clears types."""
-    updates = {'group_id': group_id, 'type_ids': type_ids, 'points': points}
+                         points: float | None = None, name: str | None = None,
+                         description: str | None = None,
+                         show_statement: StrictBool | Literal[0, 1] | None = None) -> dict[str, Any]:
+    """Update an existing draft's name, Markdown statement, statement visibility, classification or points.
+
+    Omit fields to keep their values. An empty description clears the statement text. [] clears types.
+    Set show_statement to false or 0 to hide the statement, or true or 1 to show it.
+    """
+    updates = {'group_id': group_id, 'type_ids': type_ids, 'points': points, 'name': name,
+               'description': description, 'show_statement': show_statement}
     data = {key: value for key, value in updates.items() if value is not None}
     return call_api('PATCH', problem_path(code) + '/metadata', json=data)
 

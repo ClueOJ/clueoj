@@ -46,9 +46,11 @@ def check_fields(data, *, required=(), optional=()):
         raise ValidationError(errors)
 
 
-def text_field(value, label, max_length):
-    if not isinstance(value, str) or not value.strip() or len(value) > max_length or '\0' in value:
-        raise ValidationError('%s must be nonempty text of at most %s characters.' % (label, max_length))
+def text_field(value, label, max_length, *, allow_blank=False):
+    if (not isinstance(value, str) or (not allow_blank and not value.strip()) or
+            len(value) > max_length or '\0' in value):
+        kind = 'text' if allow_blank else 'nonempty text'
+        raise ValidationError('%s must be %s of at most %s characters.' % (label, kind, max_length))
     try:
         value.encode('utf-8')
     except UnicodeEncodeError as exc:
@@ -136,26 +138,37 @@ def create_problem_draft(user, data):
 
 
 def update_problem_draft(user, problem, data):
-    check_fields(data, optional=('group_id', 'type_ids', 'points'))
+    check_fields(data, optional=('group_id', 'type_ids', 'points', 'name', 'description', 'show_statement'))
     if not data:
-        raise ValidationError('Provide at least one of group_id, type_ids and points.')
+        raise ValidationError('Provide at least one field to update.')
     with locked_problem(problem.pk) as current, reversion.create_revision(atomic=False):
         check_authoring_problem(current)
         taxonomy = requested_taxonomy(data)
-        changed_fields = []
-        if 'group' in taxonomy and current.group_id != taxonomy['group'].pk:
-            current.group = taxonomy['group']
-            changed_fields.append('group')
+        updates = {}
+        if 'group' in taxonomy:
+            updates['group_id'] = taxonomy['group'].pk
         if 'points' in data:
             if type(data['points']) not in (int, float):
                 raise ValidationError('points must be a number.')
             points_field = Problem._meta.get_field('points')
-            points = points_field.clean(forms.FloatField().clean(str(data['points'])), current)
-            if current.points != points:
-                current.points = points
-                changed_fields.append('points')
-        if changed_fields:
-            current.save(update_fields=changed_fields)
+            updates['points'] = points_field.clean(forms.FloatField().clean(str(data['points'])), current)
+        if 'name' in data:
+            name_field = Problem._meta.get_field('name')
+            name = text_field(data['name'], 'name', name_field.max_length).strip()
+            updates['name'] = name_field.clean(name, current)
+        if 'description' in data:
+            description = text_field(data['description'], 'description', 1000000, allow_blank=True)
+            updates['description'] = Problem._meta.get_field('description').clean(description, current)
+        if 'show_statement' in data:
+            value = data['show_statement']
+            if type(value) is not bool and (type(value) is not int or value not in (0, 1)):
+                raise ValidationError('show_statement must be a boolean or 0 or 1.')
+            updates['show_statement'] = bool(value)
+        changes = {field: value for field, value in updates.items() if getattr(current, field) != value}
+        if changes:
+            for field, value in changes.items():
+                setattr(current, field, value)
+            current.save(update_fields=changes.keys())
         types_changed = False
         if 'types' in taxonomy:
             types_changed = {problem_type.pk for problem_type in taxonomy['types']} != set(
@@ -163,10 +176,10 @@ def update_problem_draft(user, problem, data):
             )
             if types_changed:
                 current.types.set(taxonomy['types'])
-        if changed_fields or types_changed:
+        if changes or types_changed:
             reversion.add_to_revision(current)
             reversion.set_user(user)
-            reversion.set_comment('Updated draft classification or points via the authoring API')
+            reversion.set_comment('Updated draft metadata via the authoring API')
         return current
 
 
