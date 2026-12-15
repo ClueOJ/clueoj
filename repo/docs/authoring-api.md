@@ -56,8 +56,8 @@ python -m venv .venv-authoring
 | `list_problem_taxonomy` | `GET taxonomy` | Tra nhóm bài và dạng đề kèm `id`, `name` và `full_name`. Cần quyền `read_taxonomy`. |
 | `upload_image` | `POST images` | Dùng `image_path` trên máy chạy MCP. HTTP nhận một file multipart `image`. Trả `url` nội bộ. Cần quyền `upload_image`. |
 | `create_problem_draft` | `POST problems` | JSON có `code`, `name`, `description` (Markdown). Tùy chọn `time_limit` theo giây, `memory_limit` theo KiB, `points`, `partial`, `languages`, `group_id` và `type_ids`. |
-| `get_problem_draft` | `GET problems/{code}` | `name`, `description`, `show_statement`, `pdf_url`, `group_id`, `type_ids`, `points`. Bài thường có thêm `test_data` và `sources`. Cần quyền `read_draft`. |
-| `update_problem_draft` | `PATCH problems/{code}/metadata` | JSON có ít nhất một trong `name`, `description`, `show_statement`, `group_id`, `type_ids` và `points`. Cần quyền `update_draft`. |
+| `get_problem_draft` | `GET problems/{code}` | `name`, `description`, `pdf_url`, `group_id`, `type_ids`, `points`. Bài thường có thêm `test_data` và `sources`. Cần quyền `read_draft`. |
+| `update_problem_draft` | `PATCH problems/{code}/metadata` | JSON có ít nhất một trong `name`, `description`, `group_id`, `type_ids` và `points`. Cần quyền `update_draft`. |
 | `apply_test_data` | `POST problems/{code}/tests` | MCP nhận `zip_path` trên máy chạy MCP. HTTP nhận multipart gồm file `test_archive` và chuỗi JSON `groups`. |
 | `configure_invocation_sources` | `POST problems/{code}/sources` | JSON có mảng `sources`. Mỗi phần tử gồm `filename`, `source`, `language`, `overall` và tùy chọn `subtasks`. |
 | `run_invocation` | `POST problems/{code}/invocations` | JSON có `source_ids` và UUID `request_key`. Gửi lại cùng khóa cho cùng lượt chạy để nhận lại ID cũ. Lượt chạy chủ động mới dùng UUID mới. |
@@ -70,9 +70,8 @@ hoặc sửa bài đã có. Gửi `type_ids: []` để bỏ hết Dạng đề. 
 cần gửi các trường muốn đổi. `points` là Điểm của bài.
 
 Với bài đã có, `name` đặt tên bài và `description` thay nội dung Markdown.
-Gửi `description=""` để xoá nội dung đề. `show_statement` nhận `true` hoặc `1`
-để hiện đề, `false` hoặc `0` để ẩn đề. `get_problem_draft` trả giá trị boolean
-cùng tên và nội dung đã lưu. Bot dùng các quyền `read_draft` và `update_draft`
+Gửi `description=""` để xoá nội dung đề. `get_problem_draft` trả tên và nội
+dung đã lưu. Bot dùng các quyền `read_draft` và `update_draft`
 cho cả bài công khai lẫn bài nháp đủ phạm vi.
 
 Với bài mirror có `is_organization_private=false`, hai tool đọc và sửa metadata
@@ -91,7 +90,7 @@ GIF tối đa 10 MiB. OJ lưu ảnh bằng kho Martor hiện có và trả đư�
 Ví dụ tham số cho `update_problem_draft`.
 
 ```json
-{"code": "mcp_cong_hai_so", "name": "Cộng hai số", "description": "Đọc hai số nguyên và in tổng.", "show_statement": false}
+{"code": "mcp_cong_hai_so", "name": "Cộng hai số", "description": "Đọc hai số nguyên và in tổng."}
 ```
 
 Ví dụ giá trị `groups`. Khai báo đường dẫn chính xác trong ZIP, theo thứ tự chạy.
