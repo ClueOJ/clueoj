@@ -142,7 +142,7 @@ def create_problem_draft(user, data):
 
 
 def update_problem_draft(user, problem, data):
-    check_fields(data, optional=('group_id', 'type_ids', 'points', 'name', 'description', 'show_statement'))
+    check_fields(data, optional=('group_id', 'type_ids', 'points', 'name', 'description'))
     if not data:
         raise ValidationError('Provide at least one field to update.')
     with locked_problem(problem.pk) as current, reversion.create_revision(atomic=False):
@@ -163,11 +163,6 @@ def update_problem_draft(user, problem, data):
         if 'description' in data:
             description = text_field(data['description'], 'description', 1000000, allow_blank=True)
             updates['description'] = Problem._meta.get_field('description').clean(description, current)
-        if 'show_statement' in data:
-            value = data['show_statement']
-            if type(value) is not bool and (type(value) is not int or value not in (0, 1)):
-                raise ValidationError('show_statement must be a boolean or 0 or 1.')
-            updates['show_statement'] = bool(value)
         changes = {field: value for field, value in updates.items() if getattr(current, field) != value}
         if changes:
             for field, value in changes.items():

@@ -232,28 +232,21 @@ class AuthoringAPITests(TestCase):
         self.token.scopes = [MCPAction.READ_DRAFT, MCPAction.UPDATE_DRAFT]
         self.token.save(update_fields=['scopes'])
         url = reverse('authoring_get_draft', args=[self.code])
-        updates = {'name': 'Tổng hai số', 'description': '    a + b\n\nIn tổng của hai số.', 'show_statement': False}
+        updates = {'name': 'Tổng hai số', 'description': '    a + b\n\nIn tổng của hai số.'}
         response = self.patch_metadata(updates)
         self.assertEqual(response.status_code, 200, response.content)
         for result in (response.json(), self.client.get(url).json()):
             self.assertEqual({key: result[key] for key in updates}, updates)
-            self.assertIs(result['show_statement'], False)
+            self.assertNotIn('show_statement', result)
         problem.refresh_from_db()
         self.assertEqual(problem.name, updates['name'])
         self.assertEqual(problem.description, updates['description'])
-        self.assertFalse(problem.show_statement)
         self.assertFalse(problem.is_public)
         self.assertFalse(problem.is_organization_private)
         self.assertFalse(problem.organizations.exists())
-        for flag in (1, 0, True):
-            response = self.patch_metadata({'show_statement': flag})
-            self.assertEqual(response.status_code, 200, response.content)
-            self.assertIs(response.json()['show_statement'], bool(flag))
-            self.assertEqual(response.json()['description'], updates['description'])
         cleared = self.patch_metadata({'description': ''})
         self.assertEqual(cleared.status_code, 200, cleared.content)
         self.assertEqual(cleared.json()['description'], '')
-        self.assertIs(cleared.json()['show_statement'], True)
 
     def test_read_draft_returns_stored_pdf_url(self):
         problem = self.create()
@@ -274,7 +267,7 @@ class AuthoringAPITests(TestCase):
     def test_invalid_statement_metadata_is_rejected_atomically(self):
         problem = self.create()
         for invalid in ({'name': ' '}, {'name': 'x' * 101}, {'description': 'bad\0text'}, {'description': None},
-                        {'show_statement': '0'}, {'show_statement': 1.0}, {'show_statement': 2},
+                        {'show_statement': False},
                         {'pdf_url': '/pdf/changed.pdf'}, {'is_organization_private': False}):
             with self.subTest(invalid=invalid):
                 response = self.patch_metadata({'name': 'Changed', 'points': 20, **invalid})
@@ -283,12 +276,11 @@ class AuthoringAPITests(TestCase):
         self.assertEqual(problem.name, self.draft['name'])
         self.assertEqual(problem.description, self.draft['description'])
         self.assertEqual(problem.points, 10)
-        self.assertTrue(problem.show_statement)
         self.assertEqual(problem.pdf_url, '')
 
     def test_metadata_tools_require_their_own_scopes_and_reject_organization_private_problems(self):
         problem = self.create()
-        changes = {'points': 50, 'name': 'Changed', 'description': 'New statement', 'show_statement': False}
+        changes = {'points': 50, 'name': 'Changed', 'description': 'New statement'}
         self.token.scopes = [MCPAction.CREATE_DRAFT, MCPAction.READ_DRAFT]
         self.token.save(update_fields=['scopes'])
         self.assertEqual(self.client.get(reverse('authoring_list_taxonomy')).status_code, 403)
@@ -300,7 +292,6 @@ class AuthoringAPITests(TestCase):
         problem.refresh_from_db()
         self.assertEqual(problem.points, 10)
         self.assertEqual(problem.name, self.draft['name'])
-        self.assertTrue(problem.show_statement)
 
     def test_read_and_update_public_problem_with_organization_link(self):
         problem = self.create()
@@ -311,7 +302,7 @@ class AuthoringAPITests(TestCase):
         self.token.save(update_fields=['scopes'])
         url = reverse('authoring_get_draft', args=[self.code])
         self.assertEqual(self.client.get(url).status_code, 200)
-        updates = {'name': 'Public problem', 'description': 'New body', 'points': 20, 'show_statement': False}
+        updates = {'name': 'Public problem', 'description': 'New body', 'points': 20}
         response = self.patch_metadata(updates)
         self.assertEqual(response.status_code, 200, response.content)
         readback = self.client.get(url).json()
@@ -339,7 +330,7 @@ class AuthoringAPITests(TestCase):
 
         group = create_problem_group('mirror-metadata')
         problem_type = create_problem_type('mirror-graph')
-        updates = {'name': 'Updated mirror', 'description': 'Updated statement', 'show_statement': False,
+        updates = {'name': 'Updated mirror', 'description': 'Updated statement',
                    'group_id': group.pk, 'type_ids': [problem_type.pk], 'points': 25}
         with patch.object(Problem, '_rescore', autospec=True) as rescore:
             response = self.patch_metadata(updates)

@@ -414,21 +414,6 @@ contest.can_see_full_submission_list(request.user)) %}
 {% endif %}
 {% endif %}
 
-{% if request.user.is_superuser %}
-{# This feature is intentionally for admins only #}
-{% if problem.show_statement %}
-<div class="problem-info-entry">
-    <i class="fa fa-eye fa-fw"></i><span class="pi-name">{{ _('Statement visibility:') }}</span>
-    <span class="pi-value">{{ _('Visible') }}</span>
-</div>
-{% else %}
-<div class="problem-info-entry">
-    <i class="fa fa-eye-slash fa-fw"></i><span class="pi-name">{{ _('Statement visibility:') }}</span>
-    <span class="pi-value">{{ _('Hidden') }}</span>
-</div>
-{% endif %}
-{% endif %}
-
 <hr style="padding-top: 0.7em">
 
 {% if not contest_problem or not contest_problem.contest.hide_problem_authors %}
