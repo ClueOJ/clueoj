@@ -321,6 +321,60 @@ class AuthoringAPITests(TestCase):
         self.assertFalse(problem.is_organization_private)
         self.assertEqual(list(problem.organizations.all()), [organization])
 
+    def test_mirror_metadata_reads_and_updates_only_the_mirror(self):
+        root = create_problem(self.code + '_root', description='Root statement', pdf_url='/pdf/root.pdf',
+                              is_organization_private=True)
+        mirror = create_problem(self.code, mirror_of=root, description='Mirror statement', pdf_url='/pdf/mirror.pdf',
+                                is_public=True)
+        self.token.scopes = [MCPAction.READ_DRAFT, MCPAction.UPDATE_DRAFT]
+        self.token.save(update_fields=['scopes'])
+        url = reverse('authoring_get_draft', args=[mirror.code])
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200, response.content)
+        result = response.json()
+        self.assertEqual(result['description'], mirror.description)
+        self.assertEqual(result['pdf_url'], mirror.pdf_url)
+        self.assertNotIn('test_data', result)
+        self.assertNotIn('sources', result)
+
+        group = create_problem_group('mirror-metadata')
+        problem_type = create_problem_type('mirror-graph')
+        updates = {'name': 'Updated mirror', 'description': 'Updated statement', 'show_statement': False,
+                   'group_id': group.pk, 'type_ids': [problem_type.pk], 'points': 25}
+        with patch.object(Problem, '_rescore', autospec=True) as rescore:
+            response = self.patch_metadata(updates)
+            self.assertEqual(response.status_code, 200, response.content)
+        rescore.assert_called_once()
+        self.assertEqual(rescore.call_args.args[0].pk, mirror.pk)
+        readback = self.client.get(url).json()
+        self.assertEqual({field: readback[field] for field in updates}, updates)
+        mirror.refresh_from_db()
+        self.assertEqual(mirror.mirror_of_id, root.pk)
+        self.assertTrue(mirror.is_public)
+        root.refresh_from_db()
+        self.assertEqual(root.description, 'Root statement')
+        self.assertEqual(root.points, 1)
+
+        Problem.objects.filter(pk=mirror.pk).update(is_organization_private=True)
+        self.assertEqual(self.client.get(url).status_code, 404)
+        self.assertEqual(self.patch_metadata({'description': 'Forbidden'}).status_code, 404)
+
+    def test_mirror_operations_do_not_access_tests_or_invocations(self):
+        root = create_problem(self.code + '_root')
+        mirror = create_problem(self.code, mirror_of=root, is_public=True)
+        invocation = ProblemInvocation.objects.create(problem=mirror, created_by=self.actor,
+                                                      username=self.actor.username)
+        routes = [
+            ('authoring_apply_tests', 'post', [mirror.code]),
+            ('authoring_unlock_tests', 'post', [mirror.code]),
+            ('authoring_add_sources', 'post', [mirror.code]),
+            ('authoring_run_invocation', 'post', [mirror.code]),
+            ('authoring_invocation_report', 'get', [mirror.code, invocation.pk]),
+        ]
+        for name, method, args in routes:
+            with self.subTest(route=name):
+                self.assertEqual(getattr(self.client, method)(reverse(name, args=args)).status_code, 404)
+
     def test_audit_records_actions_and_rolls_up_successful_reads(self):
         self.create()
         self.assertEqual(self.post_json('authoring_create_draft', self.draft).status_code, 409)

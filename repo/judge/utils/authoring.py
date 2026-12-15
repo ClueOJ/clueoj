@@ -25,11 +25,15 @@ class AuthoringConflict(ValidationError):
     pass
 
 
+def check_authoring_problem_metadata(problem):
+    if problem.is_organization_private or problem.has_external_problem or problem.is_manually_managed:
+        raise Http404()
+
+
 def check_authoring_problem(problem):
-    if problem.is_organization_private:
+    if problem.is_mirror:
         raise Http404()
-    if problem.is_mirror or problem.has_external_problem or problem.is_manually_managed:
-        raise Http404()
+    check_authoring_problem_metadata(problem)
 
 
 def check_fields(data, *, required=(), optional=()):
@@ -142,7 +146,7 @@ def update_problem_draft(user, problem, data):
     if not data:
         raise ValidationError('Provide at least one field to update.')
     with locked_problem(problem.pk) as current, reversion.create_revision(atomic=False):
-        check_authoring_problem(current)
+        check_authoring_problem_metadata(current)
         taxonomy = requested_taxonomy(data)
         updates = {}
         if 'group' in taxonomy:
