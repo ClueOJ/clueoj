@@ -18,8 +18,9 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_exempt
 
 from judge.models import MCPAction, Problem, ProblemDataManifest, ProblemGroup, ProblemInvocation, ProblemType
-from judge.utils.authoring import (AuthoringConflict, apply_test_data, check_authoring_problem, check_fields,
-                                   configure_sources, create_problem_draft, update_problem_draft)
+from judge.utils.authoring import (AuthoringConflict, apply_test_data, check_authoring_problem,
+                                   check_authoring_problem_metadata, check_fields, configure_sources,
+                                   create_problem_draft, update_problem_draft)
 from judge.utils.invocation_report import build_report
 from judge.utils.invocations import create_invocation, full_layout
 from judge.utils.mcp import find_token, record_request
@@ -109,9 +110,9 @@ def json_body(request):
     return json.loads(request.body)
 
 
-def load_problem(code):
+def load_problem(code, *, check_problem=check_authoring_problem):
     problem = get_object_or_404(Problem, code=code)
-    check_authoring_problem(problem)
+    check_problem(problem)
     return problem
 
 
@@ -171,17 +172,18 @@ def create_draft(request, user):
 
 @authoring_endpoint('GET', MCPAction.READ_DRAFT)
 def get_draft(request, user, code):
-    problem = load_problem(code)
-    return JsonResponse({**describe_problem_metadata(problem),
-                         'pdf_url': problem.pdf_url,
-                         'test_data': describe_test_data(problem),
-                         'sources': [describe_source(source) for source in
-                                     problem.invocation_sources.select_related('language')]})
+    problem = load_problem(code, check_problem=check_authoring_problem_metadata)
+    data = {**describe_problem_metadata(problem), 'pdf_url': problem.pdf_url}
+    if not problem.is_mirror:
+        data['test_data'] = describe_test_data(problem)
+        data['sources'] = [describe_source(source) for source in problem.invocation_sources.select_related('language')]
+    return JsonResponse(data)
 
 
 @authoring_endpoint('PATCH', MCPAction.UPDATE_DRAFT)
 def update_draft(request, user, code):
-    problem = update_problem_draft(user, load_problem(code), json_body(request))
+    problem = load_problem(code, check_problem=check_authoring_problem_metadata)
+    problem = update_problem_draft(user, problem, json_body(request))
     return JsonResponse(describe_problem_metadata(problem))
 
 

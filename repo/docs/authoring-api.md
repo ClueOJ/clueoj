@@ -56,7 +56,7 @@ python -m venv .venv-authoring
 | `list_problem_taxonomy` | `GET taxonomy` | Tra nhóm bài và dạng đề kèm `id`, `name` và `full_name`. Cần quyền `read_taxonomy`. |
 | `upload_image` | `POST images` | Dùng `image_path` trên máy chạy MCP. HTTP nhận một file multipart `image`. Trả `url` nội bộ. Cần quyền `upload_image`. |
 | `create_problem_draft` | `POST problems` | JSON có `code`, `name`, `description` (Markdown). Tùy chọn `time_limit` theo giây, `memory_limit` theo KiB, `points`, `partial`, `languages`, `group_id` và `type_ids`. |
-| `get_problem_draft` | `GET problems/{code}` | `name`, `description`, `show_statement`, `pdf_url`, `group_id`, `type_ids`, `points`, trạng thái bộ test, manifest, layout nhóm và ID các source đã lưu. Cần quyền `read_draft`. |
+| `get_problem_draft` | `GET problems/{code}` | `name`, `description`, `show_statement`, `pdf_url`, `group_id`, `type_ids`, `points`. Bài thường có thêm `test_data` và `sources`. Cần quyền `read_draft`. |
 | `update_problem_draft` | `PATCH problems/{code}/metadata` | JSON có ít nhất một trong `name`, `description`, `show_statement`, `group_id`, `type_ids` và `points`. Cần quyền `update_draft`. |
 | `apply_test_data` | `POST problems/{code}/tests` | MCP nhận `zip_path` trên máy chạy MCP. HTTP nhận multipart gồm file `test_archive` và chuỗi JSON `groups`. |
 | `configure_invocation_sources` | `POST problems/{code}/sources` | JSON có mảng `sources`. Mỗi phần tử gồm `filename`, `source`, `language`, `overall` và tùy chọn `subtasks`. |
@@ -74,6 +74,11 @@ Gửi `description=""` để xoá nội dung đề. `show_statement` nhận `tru
 để hiện đề, `false` hoặc `0` để ẩn đề. `get_problem_draft` trả giá trị boolean
 cùng tên và nội dung đã lưu. Bot dùng các quyền `read_draft` và `update_draft`
 cho cả bài công khai lẫn bài nháp đủ phạm vi.
+
+Với bài mirror có `is_organization_private=false`, hai tool đọc và sửa metadata
+của chính bài mirror. `get_problem_draft` trả metadata và `pdf_url`. Các trường
+`test_data` và `sources` được bỏ khỏi kết quả. Nạp hoặc mở khóa test, tải source,
+chạy invocation và đọc báo cáo qua MCP đều trả `404` cho bài mirror.
 
 `get_problem_draft` trả `pdf_url` cho token có quyền `read_draft`. Trường này chỉ
 đọc và chứa nguyên giá trị đã lưu. Giá trị `""` nghĩa là bài chưa có PDF. Với
