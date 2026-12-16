@@ -4,7 +4,9 @@
     {{ mirror_form.media.js }}
     {{data_form.media.js}}
     {{ external_form.media.js }}
-    {% include "leave-warning.html" %}
+    {% set leave_warning_forms = '#conservative-dependencies-form' if test_data_locked else
+        '#test-data-edit-form, #batch-scoring-form, #conservative-dependencies-form' %}
+    {% if not is_readonly_free_plan %}{% include "leave-warning.html" %}{% endif %}
     <script type="text/javascript" src="{{ static('libs/jquery-sortable.js') }}"></script>
     <script type="text/javascript" src="{{ static('libs/featherlight/featherlight.min.js') }}"></script>
     <script type="text/javascript" src="{{ static('vnoj/jszip/jszip.min.js') }}"></script>
@@ -405,7 +407,7 @@
                 $table.trigger('add-row', [$(this)]);
             });
 
-            $('form').submit(function () {
+            $('#test-data-edit-form').submit(function () {
                 $table.find('tbody:first').find('tr').each(function () {
                     var filled = false;
                     $(this).find('input, select').each(function () {
@@ -1029,7 +1031,7 @@
                 }
 
                 $sourceInputs.on('change', updateTestSourceMode);
-                $('form').on('submit', function () {
+                $('#test-data-edit-form').on('submit', function () {
                     if (($sourceInputs.filter(':checked').val() || 'local') !== 'local') {
                         restoreInitialValues($localConfigSection);
                         $archiveInput.val('');
@@ -1070,7 +1072,7 @@
             if (window.readonly_free_plan || {{ 'true' if test_data_locked else 'false' }}) {
                 var $lockedForms = $('form').not('#unlock-tests-form');
                 if (!window.readonly_free_plan) {
-                    $lockedForms = $lockedForms.not('#conservative-dependencies-form');
+                    $lockedForms = $lockedForms.not('#conservative-dependencies-form, #storage-restore-form');
                 }
                 $lockedForms.find(':input').not('[type=hidden]').prop('disabled', true);
                 $('#submit-button, #zip-submit-button, #add-case-row, #add-case-first-row, .add-case-row-below').hide();
@@ -1079,7 +1081,11 @@
                     return false;
                 });
             }
-            $('form').dirty('setAsClean');
+            {% if not is_readonly_free_plan %}
+                $({{ leave_warning_forms|htmltojs }}).each(function () {
+                    $(this).dirty('setAsClean');
+                });
+            {% endif %}
         }).change();
     </script>
 {% endblock %}
@@ -1250,26 +1256,7 @@
             <button type="submit" class="button">{{ _('Unlock tests and abort judging') }}</button>
         </form>
     {% endif %}
-    {% if storage_archived %}
-        <div class="alert alert-warning" id="storage-archived-banner">
-            {{ _('The test data is archived. Restore it from R2 before editing tests or changing batch scoring.') }}
-        </div>
-        <form action="" method="POST">
-            {% csrf_token %}
-            <input type="hidden" name="action" value="restore-storage">
-            {% if storage_restore_in_flight %}
-                <button type="button" class="button" disabled id="storage-restoring-button">{{ _('Restoring from R2…') }}</button>
-                <span>{{ _('Restoring test data from R2. This page will refresh automatically when it finishes.') }}</span>
-            {% else %}
-                <button type="submit" class="button" id="storage-restore-button">{{ _('Restore tests from R2') }}</button>
-            {% endif %}
-        </form>
-        {% if storage_restore_in_flight %}
-            <script>
-                setTimeout(function () { window.location.reload(); }, 4000);
-            </script>
-        {% endif %}
-    {% endif %}
+    {% include "problem/data-restore.html" %}
     {% if data_form.instance.feedback %}
             <ul class="errorlist">
                 <li>{{ data_form.instance.feedback }}</li>
@@ -1301,7 +1288,7 @@
         </div>
     {% endif %}
     {% if not problem.is_manually_managed %}
-    <form action="" method="POST" enctype="multipart/form-data">
+    <form action="" method="POST" enctype="multipart/form-data" id="test-data-edit-form">
         {% csrf_token %}
         {{ cases_formset.management_form }}
         <fieldset class="module aligned test-source-selector">

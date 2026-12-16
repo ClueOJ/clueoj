@@ -2237,21 +2237,84 @@ class ProblemDataArchivedTestCase(TestCase):
         self.assertNotIn('storage-archived-banner', response.content.decode())
         self.assertContains(response, 'id="case-table"')
 
+    @patch('judge.utils.test_data_lock.abort_test_submissions')
     @patch('judge.tasks.storage.storage_sync_after_restore.delay')
     @patch('judge.utils.storage_client.ensure_problem_ready')
-    def test_restore_action_marks_in_flight_and_schedules_sync(self, mock_ready, mock_sync):
-        self._create_usage('missing')
+    @patch('judge.utils.storage_client.get_job')
+    def test_locked_restore_tracks_job_without_unlocking_or_aborting(self, get_job, mock_ready, mock_sync, abort):
+        usage = self._create_usage('missing')
+        Problem.objects.filter(pk=self.problem.pk).update(is_locked=True)
         mock_ready.return_value = {'ready': False, 'state': 'restoring', 'job_id': 'job-7'}
         self.client.force_login(self.editor)
+        url = reverse('problem_data', args=[self.problem.code])
+        self.assertContains(self.client.get(url), 'id="storage-restore-button">')
 
-        response = self.client.post(reverse('problem_data', args=[self.problem.code]), {'action': 'restore-storage'})
-
+        response = self.client.post(url, {'action': 'restore-storage'})
         self.assertEqual(response.status_code, 302)
         mock_ready.assert_called_once_with(str(self.problem.pk))
         mock_sync.assert_called_once_with('job-7')
-        followup = self.client.get(reverse('problem_data', args=[self.problem.code]))
-        self.assertContains(followup, 'storage-restoring-button')
-        self.assertNotContains(followup, 'storage-restore-button')
+        self.problem.refresh_from_db()
+        self.assertTrue(self.problem.is_locked)
+        abort.assert_not_called()
+        self.assertContains(self.client.get(url), 'id="storage-restore-progress"')
+
+        for job_state, page_state in (
+            ('pending', 'pending'), ('running', 'running'), ('completed', 'finalizing'),
+            ('failed', 'failed'), ('cancelled', 'cancelled'), (None, 'unavailable'),
+        ):
+            with self.subTest(job_state=job_state):
+                get_job.return_value = {'state': job_state} if job_state else None
+                response = self.client.get(url, {'restore-status': '1'})
+                self.assertEqual(response.json(), {'state': page_state})
+                self.assertIn('no-store', response['Cache-Control'])
+                get_job.assert_called_with('job-7')
+
+        usage.local_status = 'present'
+        usage.save(update_fields=['local_status'])
+        self.assertEqual(self.client.get(url, {'restore-status': '1'}).json(), {'state': 'ready'})
+        self.assertNotContains(self.client.get(url), 'id="storage-restore-progress"')
+
+        usage.local_status = 'missing'
+        usage.observed_at = timezone.now()
+        usage.save(update_fields=['local_status', 'observed_at'])
+        self.assertContains(self.client.get(url), 'id="storage-restore-button">')
+
+    @patch('judge.tasks.storage.storage_sync_catalog.apply_async')
+    @patch('judge.utils.storage_client.ensure_problem_ready', return_value={'ready': True})
+    def test_cumulative_scoring_page_can_restore_and_sync_already_present_data(self, mock_ready, mock_sync):
+        self._create_usage('missing')
+        Problem.objects.filter(pk=self.problem.pk).update(is_locked=True, subtask_score_state='ON')
+        self.client.force_login(self.editor)
+        url = reverse('problem_data', args=[self.problem.code])
+        page = self.client.get(url)
+        self.assertContains(page, 'id="storage-restore-button">')
+        self.assertNotContains(page, 'id="test-data-edit-form"')
+        self.assertEqual(self.client.post(url, {'action': 'restore-storage'}).status_code, 302)
+        mock_ready.assert_called_once_with(str(self.problem.pk))
+        mock_sync.assert_called_once_with(countdown=3)
+        self.assertEqual(self.client.get(url, {'restore-status': '1'}).json(), {'state': 'finalizing'})
+        self.problem.refresh_from_db()
+        self.assertTrue(self.problem.is_locked)
+        self.assertEqual(self.problem.subtask_score_state, 'ON')
+
+    @patch('judge.utils.storage_client.ensure_problem_ready', return_value={'ready': False, 'state': 'unavailable'})
+    def test_failed_request_does_not_show_an_active_restore(self, mock_ready):
+        self._create_usage('missing')
+        self.client.force_login(self.editor)
+        url = reverse('problem_data', args=[self.problem.code])
+        self.assertEqual(self.client.post(url, {'action': 'restore-storage'}).status_code, 503)
+        mock_ready.assert_called_once_with(str(self.problem.pk))
+        self.assertContains(self.client.get(url), 'id="storage-restore-button">')
+
+    @patch('judge.utils.storage_client.ensure_problem_ready')
+    def test_editor_cannot_restore_an_old_snapshot_after_empty_apply(self, mock_ready):
+        self._create_usage('missing')
+        ProblemData.objects.create(problem=self.problem, tests_applied_empty=True)
+        self.client.force_login(self.editor)
+        url = reverse('problem_data', args=[self.problem.code])
+        self.assertNotContains(self.client.get(url), 'id="storage-restore-form"')
+        self.assertEqual(self.client.post(url, {'action': 'restore-storage'}).status_code, 409)
+        mock_ready.assert_not_called()
 
     def test_archived_state_ignored_when_platform_disabled(self):
         self._create_usage('missing')

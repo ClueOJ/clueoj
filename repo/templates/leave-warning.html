@@ -1,7 +1,7 @@
 <script src="{{ static('vnoj/jquery.dirty.min.js') }}"></script>
 <script type="text/javascript">
     $(function() {
-        $('form').dirty({
+        $({{ leave_warning_forms|default('form')|htmltojs }}).dirty({
             preventLeaving: true,
             leavingMessage: '{{ _('Changes you made may not be saved.') }}',
         });

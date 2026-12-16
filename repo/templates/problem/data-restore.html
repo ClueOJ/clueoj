@@ -1,0 +1,58 @@
+{% if storage_archived %}
+    <div class="alert alert-warning" id="storage-archived-banner">
+        {{ _('The test data is archived.') }}
+    </div>
+    {% if not is_readonly_free_plan %}
+        {% set restore_url = url('problem_data', problem.code) %}
+        <form action="{{ restore_url }}" method="post" id="storage-restore-form">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="restore-storage">
+            <button type="submit" class="button" id="storage-restore-button"{% if storage_restore_in_flight %} disabled{% endif %}>{{ _('Restore tests from R2') }}</button>
+        </form>
+        {% if storage_restore_in_flight %}
+            <p id="storage-restore-status" role="status">{{ _('Restoring from R2…') }}</p>
+            <progress id="storage-restore-progress" aria-label="{{ _('Restore tests from R2') }}" style="width: min(100%, 20rem);"></progress>
+            <script>
+                (function () {
+                    const button = document.getElementById('storage-restore-button');
+                    const status = document.getElementById('storage-restore-status');
+                    const progress = document.getElementById('storage-restore-progress');
+                    const labels = {
+                        pending: {{ _('Restore from R2 queued.')|htmltojs }},
+                        running: {{ _('Restoring from R2…')|htmltojs }},
+                        finalizing: {{ _('Waiting for the storage catalog to update…')|htmltojs }},
+                        failed: {{ _('Restore from R2 failed. Try again.')|htmltojs }},
+                        cancelled: {{ _('Restore from R2 was cancelled. Try again.')|htmltojs }},
+                        idle: {{ _('Restore tracking expired. Try again to check for an active restore.')|htmltojs }},
+                        unavailable: {{ _('Could not check restore status. Retrying…')|htmltojs }}
+                    };
+
+                    async function poll() {
+                        let state;
+                        try {
+                            const response = await fetch({{ (restore_url ~ '?restore-status=1')|htmltojs }});
+                            if (!response.ok) throw new Error('Restore status request failed');
+                            ({state} = await response.json());
+                        } catch (error) {
+                            state = 'unavailable';
+                        }
+                        if (state === 'ready') {
+                            progress.value = 1;
+                            window.location.reload();
+                            return;
+                        }
+                        status.textContent = labels[state] || labels.unavailable;
+                        if (['failed', 'cancelled', 'idle'].includes(state)) {
+                            progress.hidden = true;
+                            button.disabled = false;
+                            return;
+                        }
+                        setTimeout(poll, 4000);
+                    }
+
+                    poll();
+                })();
+            </script>
+        {% endif %}
+    {% endif %}
+{% endif %}
