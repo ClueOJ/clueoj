@@ -13,9 +13,16 @@ class OrganizationContestDurationError(ValidationError):
     pass
 
 
-def validate_organization_contest_duration(start_time, end_time, organizations):
+def validate_organization_contest_duration(start_time, end_time, organizations, *, previous_duration=None):
+    if start_time is None or end_time is None:
+        return
+
+    duration = end_time - start_time
+    if previous_duration is not None and duration <= previous_duration:
+        return
+
     limit = settings.VNOJ_FREE_ORGANIZATION_CONTEST_DURATION_LIMIT
-    if (start_time and end_time and end_time - start_time > timedelta(days=limit)
+    if (duration > timedelta(days=limit)
             and any(organization.is_free_plan for organization in organizations)):
         raise OrganizationContestDurationError(
             _('Contests in free organizations cannot last longer than %(days)d days.'),

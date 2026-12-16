@@ -291,6 +291,25 @@ class SubmissionLimitTests(CommonDataMixin, TestCase):
         self.assertTrue(form.has_error('end_time', 'free_organization_contest_duration_too_long'), form.errors)
         self.assertFalse(Contest.objects.filter(key='freeadminorg_contest').exists())
 
+    def test_admin_cannot_extend_free_organization_contest_past_the_limit(self):
+        organization = create_organization(name='Free Admin Org', slug='free-admin-org')
+        self.contest.organizations.add(organization)
+        duration = timezone.timedelta(days=7)
+        self.contest.end_time = self.contest.start_time + duration
+        self.contest.save(update_fields=['end_time'])
+
+        self.client.force_login(self.users['superuser'])
+        url = reverse('admin:judge_contest_change', args=(self.contest.pk,))
+        response = self.post_form_page(url, {
+            'start_time_0': '2027-01-01', 'start_time_1': '00:00:00',
+            'end_time_0': '2027-01-08', 'end_time_1': '00:00:01', '_save': 'Save',
+        }, admin_page=True)
+        self.assertEqual(response.status_code, 200)
+        form = response.context['adminform'].form
+        self.assertTrue(form.has_error('end_time', 'free_organization_contest_duration_too_long'), form.errors)
+        self.contest.refresh_from_db()
+        self.assertEqual(self.contest.contest_window_length, duration)
+
     def test_staff_admin_renders_readonly_limit_even_with_all_permissions(self):
         self.assertFalse(self.staff.is_superuser)
         self.assertTrue(self.staff.has_perm('judge.edit_all_contest'))

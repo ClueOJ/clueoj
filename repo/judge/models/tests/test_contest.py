@@ -868,6 +868,19 @@ class OrganizationContestDurationTests(TestCase):
         contest = Contest.objects.get(key='freeorg_allowed', organizations=self.free)
         self.assertEqual(contest.end_time - contest.start_time, duration)
 
+    def test_free_organization_cannot_extend_a_contest_past_seven_days(self):
+        duration = timedelta(days=7)
+        url = reverse('contest_create_organization', args=(self.free.slug,))
+        self.assertEqual(self.client.post(url, self.contest_data('freeorg_schedule', duration)).status_code, 302)
+        contest = Contest.objects.get(key='freeorg_schedule', organizations=self.free)
+
+        edit_url = reverse('contest_edit', args=(contest.key,))
+        response = self.client.post(edit_url, self.contest_data(contest.key, duration + timedelta(seconds=1)))
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.context['form'].has_error('end_time', 'free_organization_contest_duration_too_long'))
+        contest.refresh_from_db()
+        self.assertEqual(contest.contest_window_length, duration)
+
     def test_free_organization_with_long_contest_permission_cannot_exceed_seven_days(self):
         user = create_user('long_contest_owner', user_permissions=('create_private_contest', 'long_contest_duration'))
         self.free.admins.add(user.profile)
@@ -931,6 +944,13 @@ class OrganizationContestDurationTests(TestCase):
         contest.refresh_from_db()
         self.assertEqual(contest.name, 'Updated name')
         self.assertEqual(contest.end_time - contest.start_time, duration)
+
+        shorter_duration = timedelta(days=7, hours=12)
+        response = self.client.post(reverse('contest_edit', args=(contest.key,)),
+                                    self.contest_data(contest.key, shorter_duration))
+        self.assertRedirects(response, reverse('contest_view', args=(contest.key,)), fetch_redirect_response=False)
+        contest.refresh_from_db()
+        self.assertEqual(contest.contest_window_length, shorter_duration)
 
 
 class ContestTagTestCase(TestCase):

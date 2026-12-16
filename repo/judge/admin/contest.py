@@ -127,13 +127,18 @@ class ContestForm(ModelForm):
 
     def clean(self):
         cleaned_data = super(ContestForm, self).clean()
-        if self.instance._state.adding:
-            try:
-                validate_organization_contest_duration(cleaned_data.get('start_time'), cleaned_data.get('end_time'),
-                                                       cleaned_data.get('organizations', ()))
-            except OrganizationContestDurationError as exc:
-                self.add_error('end_time', exc)
-                return cleaned_data
+        organizations = cleaned_data.get('organizations', ())
+        previous_duration = None
+        if self.instance.pk:
+            previous_duration = self.instance.contest_window_length
+            if 'organizations' not in self.fields:
+                organizations = self.instance.organizations.all()
+        try:
+            validate_organization_contest_duration(cleaned_data.get('start_time'), cleaned_data.get('end_time'),
+                                                   organizations, previous_duration=previous_duration)
+        except OrganizationContestDurationError as exc:
+            self.add_error('end_time', exc)
+            return cleaned_data
         cleaned_data['banned_users'].filter(current_contest__contest=self.instance).update(current_contest=None)
         return cleaned_data
 

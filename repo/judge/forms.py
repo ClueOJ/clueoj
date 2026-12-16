@@ -25,8 +25,8 @@ from django_ace import AceWidget
 from judge.models import BlogPost, Contest, ContestAnnouncement, ContestProblem, Language, LanguageLimit, \
     ExamCategory, ExamHostLocation, ExamProvince, ExamTag, Organization, Problem, Profile, Solution, Submission, \
     WebAuthnCredential
-from judge.utils.organization import get_organization_code_prefix, get_organization_problem_code_prefix, \
-    has_organization_code_prefix
+from judge.utils.organization import OrganizationContestDurationError, get_organization_code_prefix, \
+    get_organization_problem_code_prefix, has_organization_code_prefix, validate_organization_contest_duration
 from judge.utils.organization_slug import format_slug_change_time, slug_change_available_at
 from judge.widgets import HeavyPreviewPageDownWidget, HeavySelect2MultipleWidget, HeavySelect2Widget, MartorWidget, \
     Select2MultipleWidget, Select2Widget
@@ -989,7 +989,15 @@ class ContestForm(ModelForm):
         start_time = cleaned_data.get('start_time')
         end_time = cleaned_data.get('end_time')
 
-        
+        if self.instance.pk:
+            try:
+                validate_organization_contest_duration(
+                    start_time, end_time, self.instance.organizations.all(),
+                    previous_duration=self.instance.contest_window_length,
+                )
+            except OrganizationContestDurationError as exc:
+                self.add_error('end_time', exc)
+                return cleaned_data
 
         has_long_perm = self.user and self.user.has_perm('judge.long_contest_duration')
         if end_time and start_time and \
