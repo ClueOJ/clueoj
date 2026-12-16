@@ -16,7 +16,8 @@ from django.utils.translation import gettext as _
 from reversion import revisions
 
 from judge.models import Comment, CommentLock, Contest, Organization, Problem, Submission, problem_data_storage
-from judge.utils.organization import ORGANIZATION_TIMEZONE, get_organization_code_prefix
+from judge.utils.organization import ORGANIZATION_TIMEZONE, get_organization_code_prefix, \
+    get_organization_problem_code_prefix
 from judge.utils.problem_data import problem_data_lock
 from judge.utils.subtask_scoring import test_data_edit
 
@@ -39,16 +40,21 @@ def format_slug_change_time(value):
     return '%s (UTC+7)' % date_format(timezone.localtime(value, ORGANIZATION_TIMEZONE), 'DATETIME_FORMAT')
 
 
-def lock_organization_for_identifier(organization_id, identifier, prefix_error):
+def lock_organization_for_identifier(
+    organization_id, identifier, prefix_error, *, get_prefix=get_organization_code_prefix,
+):
     organization = Organization.objects.select_for_update().get(pk=organization_id)
-    prefix = get_organization_code_prefix(organization.slug)
+    prefix = get_prefix(organization.slug)
     if prefix_error is not None and not identifier.startswith(prefix):
         raise OrganizationSlugError(prefix_error % {'prefix': prefix})
     return organization
 
 
 def lock_organization_for_problem(organization_id, code):
-    return lock_organization_for_identifier(organization_id, code, _('Problem code must start with %(prefix)s.'))
+    return lock_organization_for_identifier(
+        organization_id, code, _('Problem code must start with %(prefix)s.'),
+        get_prefix=get_organization_problem_code_prefix,
+    )
 
 
 def organization_slug_taken(organization):
@@ -75,12 +81,17 @@ def lock_related_objects(model, organization_id, user, shared_error):
     return objects
 
 
-def plan_identifier_changes(objects, field, old_prefix, new_prefix, *, conflict, invalid_message):
+def plan_identifier_changes(objects, field, old_prefix, new_prefix, *, conflict, invalid_message, legacy_prefix=None):
     changes = []
     identifiers = set()
     for obj in objects:
         old = field.value_from_object(obj)
-        new = new_prefix + old.removeprefix(old_prefix)
+        suffix = old.removeprefix(old_prefix)
+        if suffix == old and legacy_prefix:
+            suffix = old.removeprefix(legacy_prefix)
+        new = new_prefix + suffix
+        if new == old:
+            continue
         try:
             field.clean(new, obj)
         except ValidationError as exc:
@@ -155,30 +166,44 @@ class OrganizationSlugEdit:
         if organization_slug_taken(organization):
             raise OrganizationSlugError(_('This organization slug is already in use.'))
 
-        problems = lock_related_objects(
-            Problem, current.pk, user, _('You need permission to edit every shared problem before changing the slug.'),
-        )
-        contests = lock_related_objects(
-            Contest, current.pk, user, _('You need permission to edit every shared contest before changing the slug.'),
-        )
-        old_prefix = get_organization_code_prefix(current.slug)
-        new_prefix = get_organization_code_prefix(organization.slug)
-        if old_prefix == new_prefix:
-            if problems:
-                raise OrganizationSlugError(_('Choose a slug that gives the organization a different problem code prefix.'))
-            if contests:
-                raise OrganizationSlugError(_('Choose a slug that gives the organization a different contest key prefix.'))
+        old_problem_prefix = get_organization_problem_code_prefix(current.slug)
+        new_problem_prefix = get_organization_problem_code_prefix(organization.slug)
+        old_contest_prefix = get_organization_code_prefix(current.slug)
+        new_contest_prefix = get_organization_code_prefix(organization.slug)
 
-        problem_changes = plan_identifier_changes(
-            problems, Problem._meta.get_field('code'), old_prefix, new_prefix,
-            conflict=problem_code_conflict, invalid_message=_('Problem code "%(code)s" cannot be used: %(reason)s'),
-        )
-        contest_changes = plan_identifier_changes(
-            contests, Contest._meta.get_field('key'), old_prefix, new_prefix,
-            conflict=contest_key_conflict, invalid_message=_('Contest key "%(code)s" cannot be used: %(reason)s'),
-        )
+        problem_changes = []
+        if old_problem_prefix != new_problem_prefix:
+            problems = lock_related_objects(
+                Problem, current.pk, user,
+                _('You need permission to edit every shared problem before changing the slug.'),
+            )
+            # Older problem codes used the same letter-only prefix as contests.
+            problem_changes = plan_identifier_changes(
+                problems, Problem._meta.get_field('code'), old_problem_prefix, new_problem_prefix,
+                conflict=problem_code_conflict, invalid_message=_('Problem code "%(code)s" cannot be used: %(reason)s'),
+                legacy_prefix=old_contest_prefix,
+            )
 
-        affected_ids = [problem.pk for problem in problems]
+        contest_changes = []
+        if old_contest_prefix != new_contest_prefix:
+            contests = lock_related_objects(
+                Contest, current.pk, user,
+                _('You need permission to edit every shared contest before changing the slug.'),
+            )
+            contest_changes = plan_identifier_changes(
+                contests, Contest._meta.get_field('key'), old_contest_prefix, new_contest_prefix,
+                conflict=contest_key_conflict, invalid_message=_('Contest key "%(code)s" cannot be used: %(reason)s'),
+            )
+
+        if problem_changes or contest_changes:
+            self.rename_identifiers(current.pk, problem_changes, contest_changes)
+
+        if apply_cooldown:
+            organization.slug_changed_at = timezone.now()
+        organization._organization_slug_changed = True
+
+    def rename_identifiers(self, organization_id, problem_changes, contest_changes):
+        affected_ids = [problem.pk for problem, _, _ in problem_changes]
         if Submission.objects.filter(
             Q(problem_id__in=affected_ids) | Q(problem__mirror_of_id__in=affected_ids),
             status__in=Submission.IN_PROGRESS_GRADING_STATUS,
@@ -198,7 +223,7 @@ class OrganizationSlugEdit:
         except ValidationError as exc:
             raise OrganizationSlugError(exc.messages) from exc
         except OSError as exc:
-            logger.warning('Could not rename test data for organization %s', current.pk, exc_info=True)
+            logger.warning('Could not rename test data for organization %s', organization_id, exc_info=True)
             raise OrganizationSlugError(_('Could not move the test data. Try again later.')) from exc
 
         ranking_keys.update(Contest.objects.filter(problems__pk__in=affected_ids).values_list('key', flat=True))
@@ -207,9 +232,6 @@ class OrganizationSlugEdit:
             for key in ranking_keys:
                 transaction.on_commit(partial(invalidate_contest_ranking, key))
 
-        if apply_cooldown:
-            organization.slug_changed_at = timezone.now()
-        organization._organization_slug_changed = True
         refresh_url = getattr(settings, 'LOCAL_JUDGE_PROBLEM_REFRESH_URL', None)
         if problem_changes and refresh_url and not getattr(settings, 'STORAGE_CATALOG_SYNC_ENABLED', False):
             transaction.on_commit(lambda: refresh_local_judge(refresh_url))

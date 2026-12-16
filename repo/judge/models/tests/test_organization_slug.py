@@ -12,10 +12,11 @@ from django.test import TestCase, TransactionTestCase, skipUnlessDBFeature
 from django.urls import reverse
 from reversion.models import Version
 
+from judge.forms import ProblemEditForm
 from judge.models import Comment, CommentLock, Contest, Language, Organization, Problem, ProblemData, Submission, \
     problem_data_storage
 from judge.models.tests.util import create_contest, create_contest_participation, create_contest_problem, \
-    create_organization, create_problem, create_user
+    create_organization, create_problem, create_problem_type, create_user
 from judge.utils.organization_slug import OrganizationSlugEdit, OrganizationSlugError, organization_slug_edit
 from judge.views.contests import ContestRanking
 
@@ -124,6 +125,54 @@ class OrganizationSlugTests(TestCase):
         self.assert_state('third-school', 'thirdschool_a', 'thirdschool_b', available_at)
         self.assertEqual(self.post_web('fourth-school', available_at + timedelta(days=6)).status_code, 200)
 
+    def test_same_prefix_web_rename_preserves_all_identifiers_and_starts_cooldown(self):
+        Organization.objects.filter(pk=self.organization.pk).update(slug='old-school_2')
+        other = create_organization(name='Other School', slug='other-school')
+        self.first.organizations.add(other)
+        modern = create_problem(code='oldschool2_current', organizations=(self.organization.name,))
+        legacy = create_problem(code='legacy', organizations=(self.organization.name,))
+        contest = create_contest(key='oldschool_round', organizations=(self.organization.name, other.name))
+        legacy_contest = create_contest(key='round', organizations=(self.organization.name,))
+        Submission.objects.create(
+            user=self.owner.profile, problem=self.first, language=Language.get_python3(), status='P',
+        )
+        download = self.make_test_data(legacy)
+
+        with patch.object(problem_data_storage, 'rename_locked') as rename:
+            response = self.post_web('oldschool2')
+        rename.assert_not_called()
+        self.assertRedirects(response, reverse('organization_home', args=('oldschool2',)),
+                             fetch_redirect_response=False)
+        self.assert_state('oldschool2', 'oldschool_a', 'oldschool_b', FIRST_CHANGE)
+        for obj, field, value in ((modern, 'code', 'oldschool2_current'), (legacy, 'code', 'legacy'),
+                                  (contest, 'key', 'oldschool_round'), (legacy_contest, 'key', 'round')):
+            obj.refresh_from_db()
+            self.assertEqual(getattr(obj, field), value)
+        download.refresh_from_db()
+        self.assertEqual(download.zipfile.name, 'legacy/tests.zip')
+        self.assertTrue((self.data_root / 'legacy' / 'tests.zip').exists())
+
+        available_at = FIRST_CHANGE + timedelta(days=7)
+        response = self.post_web('old-school2', available_at - timedelta(microseconds=1))
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('You can change this slug again on', str(response.context['form'].errors['slug']))
+        self.assert_state('oldschool2', 'oldschool_a', 'oldschool_b', FIRST_CHANGE)
+        self.assertEqual(self.post_web('old-school2', available_at).status_code, 302)
+        self.assert_state('old-school2', 'oldschool_a', 'oldschool_b', available_at)
+
+    def test_same_prefix_admin_rename_leaves_cooldown_and_identifiers_intact(self):
+        contest = create_contest(key='round', organizations=(self.organization.name,))
+        self.assertEqual(self.post_admin('oldschool').status_code, 302)
+        self.assert_state('oldschool', 'oldschool_a', 'oldschool_b', None)
+
+        self.client.force_login(self.owner)
+        self.assertEqual(self.post_web('old-school').status_code, 302)
+        with patch('judge.utils.organization_slug.timezone.now', return_value=FIRST_CHANGE + timedelta(days=1)):
+            self.assertEqual(self.post_admin('oldschool').status_code, 302)
+        self.assert_state('oldschool', 'oldschool_a', 'oldschool_b', FIRST_CHANGE)
+        contest.refresh_from_db()
+        self.assertEqual(contest.key, 'round')
+
     def test_web_saving_unchanged_slug_does_not_set_or_restart_cooldown(self):
         self.assertEqual(self.post_web('old-school', name='New profile name').status_code, 302)
         self.assert_state('old-school', 'oldschool_a', 'oldschool_b', None)
@@ -174,6 +223,16 @@ class OrganizationSlugTests(TestCase):
         self.assert_state('old-school', 'oldschool_a', 'oldschool_b', None)
         contest.refresh_from_db()
         self.assertEqual(contest.key, 'oldschool_round')
+
+    def test_occupied_organization_slug_blocks_same_prefix_rename(self):
+        create_organization(name='Other School', slug='oldschool')
+        response = self.post_web('oldschool')
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.context['form'].has_error('slug', 'unique'))
+        response = self.post_admin('oldschool')
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.context['adminform'].form.has_error('slug', 'unique'))
+        self.assert_state('old-school', 'oldschool_a', 'oldschool_b', None)
 
     def test_one_conflicting_contest_rolls_back_web_edit_before_moving_any_test_data(self):
         self.make_test_data(self.first)
@@ -330,14 +389,46 @@ class OrganizationSlugTests(TestCase):
         self.assertEqual(second_data.zipfile.name, 'oldschool_b/tests.zip')
         self.assertEqual(self.post_web('new-school').status_code, 302)
 
-    def test_legacy_code_gets_new_prefix_and_unchanged_prefix_is_rejected(self):
+    def test_legacy_code_gets_new_prefix_when_problem_prefix_changes(self):
         legacy = create_problem(code='legacy', organizations=(self.organization.name,))
-        response = self.post_web('old-school-2')
-        self.assertEqual(response.status_code, 200)
-        self.assertIn('different problem code prefix', str(response.context['form'].errors['slug']))
         self.assertEqual(self.post_web('new-school').status_code, 302)
         legacy.refresh_from_db()
         self.assertEqual(legacy.code, 'newschool_legacy')
+
+    def test_digit_only_prefix_change_checks_retained_problem_codes_and_leaves_contests_intact(self):
+        Organization.objects.filter(pk=self.organization.pk).update(slug='old-school-2')
+        conflicting = create_problem(code='oldschool2_a', organizations=(self.organization.name,))
+        modern = create_problem(code='oldschool2_current', organizations=(self.organization.name,))
+        contest = create_contest(key='oldschool_round', organizations=(self.organization.name,))
+        legacy_contest = create_contest(key='round', organizations=(self.organization.name,))
+
+        response = self.post_web('old-school')
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('Problem code "oldschool_a" is already in use.', response.context['form'].errors['slug'])
+        self.assert_state('old-school-2', 'oldschool_a', 'oldschool_b', None)
+        modern.refresh_from_db()
+        self.assertEqual(modern.code, 'oldschool2_current')
+
+        conflicting.delete()
+        self.assertEqual(self.post_web('old-school').status_code, 302)
+        self.assert_state('old-school', 'oldschool_a', 'oldschool_b', FIRST_CHANGE)
+        modern.refresh_from_db()
+        contest.refresh_from_db()
+        legacy_contest.refresh_from_db()
+        self.assertEqual(modern.code, 'oldschool_current')
+        self.assertEqual((contest.key, legacy_contest.key), ('oldschool_round', 'round'))
+
+    def test_rename_replaces_the_old_letter_only_prefix_on_legacy_problems(self):
+        Organization.objects.filter(pk=self.organization.pk).update(slug='old-school-2')
+        modern = create_problem(code='oldschool2_current', organizations=(self.organization.name,))
+        contest = create_contest(key='oldschool_round', organizations=(self.organization.name,))
+
+        self.assertEqual(self.post_web('new-school-3').status_code, 302)
+        self.assert_state('new-school-3', 'newschool3_a', 'newschool3_b', FIRST_CHANGE)
+        modern.refresh_from_db()
+        contest.refresh_from_db()
+        self.assertEqual(modern.code, 'newschool3_current')
+        self.assertEqual(contest.key, 'newschool_round')
 
     def test_shared_problem_requires_existing_problem_edit_permission(self):
         other = create_organization(name='Other School', slug='other-school')
@@ -388,6 +479,53 @@ class OrganizationSlugTests(TestCase):
         shared.refresh_from_db()
         self.assertEqual(shared.key, 'newschool_round')
         self.assertTrue(shared.organizations.filter(pk=other.pk).exists())
+
+
+class OrganizationProblemCreationTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.owner = create_user('clue_problem_owner', user_permissions=(
+            'create_organization_problem', 'import_polygon_package',
+        ))
+        cls.org = create_organization(name='Clue', slug='clue001', paid_until=date(2099, 12, 31),
+                                      admins=(cls.owner.username,))
+        cls.legacy = create_problem(code='clue_legacy', organizations=(cls.org.name,))
+        cls.problem_type = create_problem_type('type')
+
+    def setUp(self):
+        self.client.defaults['HTTP_HOST'] = 'localhost'
+        self.client.force_login(self.owner)
+        self.problem_data = {
+            'name': 'Problem statement', 'description': 'Statement', 'time_limit': 1,
+            'memory_limit': 65536, 'points': 1, 'group': self.legacy.group_id, 'types': [self.problem_type.pk],
+            'testcase_visibility_mode': self.legacy.testcase_visibility_mode,
+        }
+
+    def test_standard_creation_requires_digits_in_the_prefix(self):
+        url = reverse('problem_create_organization', args=(self.org.slug,))
+        form = self.client.get(url).context['form']
+        self.assertEqual(form.initial['code'], 'clue001_')
+        response = self.client.post(url, {**self.problem_data, 'code': 'clue_task'})
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.context['form'].has_error('code', 'problem_id_invalid_prefix'))
+        self.assertFalse(Problem.objects.filter(code='clue_task').exists())
+
+        response = self.client.post(url, {**self.problem_data, 'code': 'clue001_task'})
+        self.assertRedirects(response, reverse('problem_detail', args=('clue001_task',)), fetch_redirect_response=False)
+        self.assertTrue(Problem.objects.filter(code='clue001_task', organizations=self.org).exists())
+
+    def test_polygon_import_prefills_the_prefix_with_digits(self):
+        url = reverse('problem_import_polygon_organization', args=(self.org.slug,))
+        response = self.client.get(url)
+        self.assertEqual(response.context['form'].initial['code'], 'clue001_')
+
+    def test_existing_problem_can_be_edited_with_its_legacy_code(self):
+        form = ProblemEditForm(
+            data={**self.problem_data, 'code': self.legacy.code}, instance=self.legacy,
+            org_pk=self.org.pk, user=self.owner,
+        )
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertEqual(form.save().code, 'clue_legacy')
 
 
 class OrganizationSlugConcurrencyTests(TransactionTestCase):

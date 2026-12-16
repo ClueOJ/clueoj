@@ -16,14 +16,17 @@ from lxml import etree as ET
 from judge.forms import ProblemImportPolygonForm
 from judge.models import Organization, ProblemData, ProblemTranslation, Solution, problem_data_storage
 from judge.models.tests.util import create_organization, create_problem, create_problem_group, create_problem_type, create_user
-from judge.utils.organization import get_organization_code_prefix
+from judge.utils.organization import get_organization_code_prefix, get_organization_problem_code_prefix
 from judge.utils.polygon_import import import_polygon_package, parse_solutions, update_or_create_problem
 from judge.views.problem import ProblemUpdatePolygon
 
 
 class OrganizationCodePrefixTestCase(SimpleTestCase):
-    def test_prefix_matches_existing_rule(self):
+    def test_contest_prefix_uses_only_letters(self):
         self.assertEqual(get_organization_code_prefix('Open-123_School'), 'openschool_')
+
+    def test_problem_prefix_keeps_digits(self):
+        self.assertEqual(get_organization_problem_code_prefix('Open-123_School'), 'open123school_')
 
 
 class ProblemImportPolygonFormTestCase(TestCase):
@@ -52,13 +55,23 @@ class ProblemImportPolygonFormTestCase(TestCase):
 
     def test_allows_prefixed_code_for_non_superuser(self):
         form = ProblemImportPolygonForm(
-            data={'code': 'org_problem'},
+            data={'code': 'org123_problem'},
             files={'package': self._make_package()},
             org_pk=self.org.pk,
             user=self.user,
         )
 
         self.assertTrue(form.is_valid(), form.errors)
+
+    def test_rejects_letter_only_prefix_when_slug_contains_digits(self):
+        form = ProblemImportPolygonForm(
+            data={'code': 'org_problem'},
+            files={'package': self._make_package()},
+            org_pk=self.org.pk,
+            user=self.user,
+        )
+
+        self.assertTrue(form.has_error('code', 'problem_id_invalid_prefix'))
 
     def test_rejects_non_prefixed_code_for_superuser_in_org_scope(self):
         form = ProblemImportPolygonForm(

@@ -29,7 +29,8 @@ from judge.forms import FREE_ORGANIZATION_PLAN_MESSAGE, OrganizationEditForm, Or
 from judge.models import BlogPost, Comment, Contest, Language, Organization, OrganizationRequest, Problem, Profile
 from judge.tasks import on_new_problem
 from judge.utils.infinite_paginator import InfinitePage, InfinitePaginationMixin
-from judge.utils.organization import default_paid_until, get_organization_code_prefix, organization_today
+from judge.utils.organization import default_paid_until, get_organization_code_prefix, \
+    get_organization_problem_code_prefix, organization_today, validate_organization_contest_duration
 from judge.utils.organization_slug import OrganizationSlugError, lock_organization_for_identifier, \
     lock_organization_for_problem, organization_slug_edit, organization_slug_taken
 from judge.utils.polygon_import import import_polygon_package
@@ -1017,7 +1018,7 @@ class ProblemCreateOrganization(PaidOrganizationFeatureMixin, ProblemCreate):
     def get_initial(self):
         initial = super(ProblemCreateOrganization, self).get_initial()
         initial = initial.copy()
-        initial['code'] = get_organization_code_prefix(self.organization.slug)
+        initial['code'] = get_organization_problem_code_prefix(self.organization.slug)
         return initial
 
     def get_form_kwargs(self):
@@ -1060,7 +1061,7 @@ class ProblemImportPolygonOrganization(PaidOrganizationFeatureMixin, ProblemImpo
     def get_initial(self):
         initial = super(ProblemImportPolygonOrganization, self).get_initial()
         initial = initial.copy()
-        initial['code'] = get_organization_code_prefix(self.organization.slug)
+        initial['code'] = get_organization_problem_code_prefix(self.organization.slug)
         return initial
 
     def get_form_kwargs(self):
@@ -1169,6 +1170,8 @@ class ContestCreateOrganization(AdminOrganizationMixin, CreateContest):
     def save_contest_form(self, form):
         prefix_error = None if self.request.user.is_superuser else _('Contest key must start with %(prefix)s.')
         organization = lock_organization_for_identifier(self.organization.pk, form.cleaned_data['key'], prefix_error)
+        validate_organization_contest_duration(form.cleaned_data['start_time'], form.cleaned_data['end_time'],
+                                               (organization,))
         self.object = form.save()
         self.object.authors.add(self.request.profile)
         self.object.is_organization_private = True
