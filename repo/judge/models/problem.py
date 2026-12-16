@@ -297,6 +297,11 @@ class Problem(models.Model):
         if 'points' in self.__dict__:
             self.__original_points = self.points
 
+    def refresh_from_db(self, using=None, fields=None):
+        super().refresh_from_db(using=using, fields=fields)
+        if 'code' in self.__dict__ and (fields is None or 'code' in fields):
+            self.__original_code = self.code
+
     @property
     def absolute_pdf_url(self):
         return get_absolute_pdf_url(self.pdf_url) if self.pdf_url else None

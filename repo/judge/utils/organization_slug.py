@@ -13,6 +13,7 @@ from django.db.models import Q
 from django.utils import timezone
 from django.utils.formats import date_format
 from django.utils.translation import gettext as _
+from reversion import revisions
 
 from judge.models import Comment, CommentLock, Contest, Organization, Problem, Submission, problem_data_storage
 from judge.utils.organization import ORGANIZATION_TIMEZONE, get_organization_code_prefix
@@ -128,8 +129,9 @@ class OrganizationSlugEdit:
         self.moved_directories.append((old, new))
 
     def rollback_directories(self):
+        moved_directories, self.moved_directories = self.moved_directories, []
         rollback_errors = []
-        for old, new in reversed(self.moved_directories):
+        for old, new in reversed(moved_directories):
             try:
                 problem_data_storage.rename_locked(new, old)
             except OSError as exc:
@@ -178,24 +180,27 @@ class OrganizationSlugEdit:
 
         affected_ids = [problem.pk for problem in problems]
         if Submission.objects.filter(
-            Q(problem_id__in=affected_ids) | Q(problem__mirror_root_id__in=affected_ids), status__in=('P', 'G'),
+            Q(problem_id__in=affected_ids) | Q(problem__mirror_of_id__in=affected_ids),
+            status__in=Submission.IN_PROGRESS_GRADING_STATUS,
         ).exists():
             raise OrganizationSlugError(_('Wait for active submissions to finish before changing the slug.'))
 
+        ranking_keys = set()
         try:
-            with test_data_edit(affected_ids):
-                for problem, old_code, new_code in problem_changes:
-                    self.rename_problem(problem, old_code, new_code)
+            # Restoring an organization revision must never restore problem or contest rows.
+            with revisions.create_revision(manage_manually=True, atomic=False):
+                with test_data_edit(affected_ids):
+                    for problem, old_code, new_code in problem_changes:
+                        self.rename_problem(problem, old_code, new_code)
+                for contest, old_key, new_key in contest_changes:
+                    self.rename_contest(contest, old_key, new_key)
+                    ranking_keys.update((old_key, new_key))
         except ValidationError as exc:
             raise OrganizationSlugError(exc.messages) from exc
         except OSError as exc:
             logger.warning('Could not rename test data for organization %s', current.pk, exc_info=True)
             raise OrganizationSlugError(_('Could not move the test data. Try again later.')) from exc
 
-        ranking_keys = set()
-        for contest, old_key, new_key in contest_changes:
-            self.rename_contest(contest, old_key, new_key)
-            ranking_keys.update((old_key, new_key))
         ranking_keys.update(Contest.objects.filter(problems__pk__in=affected_ids).values_list('key', flat=True))
         if ranking_keys:
             from judge.tasks.contest import invalidate_contest_ranking
@@ -248,7 +253,11 @@ def organization_slug_edit():
         try:
             with transaction.atomic():
                 transaction.on_commit(mark_committed)
-                yield edit
+                try:
+                    yield edit
+                except BaseException:
+                    edit.rollback_directories()
+                    raise
         except BaseException:
             if not committed:
                 edit.rollback_directories()

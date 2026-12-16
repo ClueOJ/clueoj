@@ -4,6 +4,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Barrier
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.db import close_old_connections, connection
@@ -11,10 +12,12 @@ from django.test import TestCase, TransactionTestCase, skipUnlessDBFeature
 from django.urls import reverse
 from reversion.models import Version
 
-from judge.models import Comment, CommentLock, Contest, Organization, Problem, ProblemData, problem_data_storage
+from judge.models import Comment, CommentLock, Contest, Language, Organization, Problem, ProblemData, Submission, \
+    problem_data_storage
 from judge.models.tests.util import create_contest, create_contest_participation, create_contest_problem, \
     create_organization, create_problem, create_user
 from judge.utils.organization_slug import OrganizationSlugEdit, OrganizationSlugError, organization_slug_edit
+from judge.views.contests import ContestRanking
 
 FIRST_CHANGE = datetime(2026, 12, 1, 8, 30, tzinfo=timezone.utc)
 
@@ -127,6 +130,21 @@ class OrganizationSlugTests(TestCase):
         self.assertEqual(self.organization.name, 'New profile name')
         self.assertEqual(self.post_web('new-school').status_code, 302)
         self.assertEqual(self.post_web('new-school', FIRST_CHANGE + timedelta(days=1)).status_code, 302)
+        self.assert_state('new-school', 'newschool_a', 'newschool_b', FIRST_CHANGE)
+
+    def test_queued_submission_for_mirror_blocks_root_problem_rename(self):
+        mirror = create_problem(code='mirror_a', mirror_of=self.first)
+        queued = Submission.objects.create(
+            user=self.owner.profile, problem=mirror, language=Language.get_python3(), status='QU',
+        )
+
+        response = self.post_web('new-school')
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('Wait for active submissions', str(response.context['form'].errors['slug']))
+        self.assert_state('old-school', 'oldschool_a', 'oldschool_b', None)
+
+        Submission.objects.filter(pk=queued.pk).update(status='D')
+        self.assertEqual(self.post_web('new-school').status_code, 302)
         self.assert_state('new-school', 'newschool_a', 'newschool_b', FIRST_CHANGE)
 
     def test_one_conflicting_problem_rolls_back_web_edit_without_consuming_change(self):
@@ -266,6 +284,27 @@ class OrganizationSlugTests(TestCase):
                              fetch_redirect_response=False)
         self.assert_state('new-school', 'newschool_a', 'newschool_b', FIRST_CHANGE)
 
+    def test_organization_slug_revision_only_records_the_organization(self):
+        create_contest(key='oldschool_round', organizations=(self.organization.name,))
+        for save, slug in ((self.post_web, 'new-school'), (self.post_admin, 'staff-school')):
+            with self.subTest(slug=slug):
+                self.assertEqual(save(slug).status_code, 302)
+                version = Version.objects.get_for_object(self.organization).first()
+                self.assertEqual(version.field_dict['slug'], slug)
+                self.assertCountEqual(version.revision.version_set.values_list('content_type__model', flat=True),
+                                      ['organization'])
+
+    def test_ranking_render_keeps_the_revision_it_started_with(self):
+        ranking = ContestRanking()
+        ranking.object = SimpleNamespace(key='oldschool_round')
+        ranking.request = SimpleNamespace(LANGUAGE_CODE='en')
+        ranking.is_frozen = False
+        with patch('judge.views.contests.contest_ranking_revision', side_effect=('before', 'after')) as revision:
+            self.assertTrue(ranking.cache_key.endswith('_before'))
+            ranking.show_virtual = True
+            self.assertTrue(ranking.cache_key.endswith('_before'))
+        revision.assert_called_once_with('oldschool_round')
+
     def test_files_and_database_roll_back_if_the_second_move_fails(self):
         first_data = self.make_test_data(self.first)
         second_data = self.make_test_data(self.second)
@@ -316,6 +355,15 @@ class OrganizationSlugTests(TestCase):
         self.assertEqual(self.post_web('new-school').status_code, 302)
         stale_problem.name = 'Updated title'
         stale_problem.save()
+        self.assert_state('new-school', 'newschool_a', 'newschool_b', FIRST_CHANGE)
+        self.assertEqual(self.first.name, 'Updated title')
+
+    def test_refreshed_problem_can_be_saved_after_an_organization_rename(self):
+        refreshed = Problem.objects.get(pk=self.first.pk)
+        self.assertEqual(self.post_web('new-school').status_code, 302)
+        refreshed.refresh_from_db(fields=['code'])
+        refreshed.name = 'Updated title'
+        refreshed.save()
         self.assert_state('new-school', 'newschool_a', 'newschool_b', FIRST_CHANGE)
         self.assertEqual(self.first.name, 'Updated title')
 
@@ -422,6 +470,8 @@ class OrganizationSlugConcurrencyTests(TransactionTestCase):
         second = create_contest(key='firstorg_round_b', organizations=(org.name,))
         new_key = 'secondorg_round_b'
         rename_contest = OrganizationSlugEdit.rename_contest
+        rename_directory = problem_data_storage.rename_locked
+        rollback_transaction_states = []
 
         def create_conflict():
             close_old_connections()
@@ -436,9 +486,15 @@ class OrganizationSlugConcurrencyTests(TransactionTestCase):
                     executor.submit(create_conflict).result(timeout=10)
             rename_contest(edit, contest, old, new)
 
+        def track_rollback(old, new):
+            if (old, new) == ('secondorg_a', 'firstorg_a'):
+                rollback_transaction_states.append(connection.in_atomic_block)
+            rename_directory(old, new)
+
         org.slug = 'second-org'
         with TemporaryDirectory() as folder, self.settings(DMOJ_PROBLEM_DATA_ROOT=folder), \
-                patch.object(problem_data_storage, 'location', folder):
+                patch.object(problem_data_storage, 'location', folder), \
+                patch.object(problem_data_storage, 'rename_locked', side_effect=track_rollback):
             original = Path(folder, 'firstorg_a')
             original.mkdir()
             (original / 'init.yml').write_text('test_cases: []')
@@ -450,6 +506,7 @@ class OrganizationSlugConcurrencyTests(TransactionTestCase):
             self.assertTrue((original / 'init.yml').exists())
             self.assertFalse(Path(folder, 'secondorg_a').exists())
 
+        self.assertEqual(rollback_transaction_states, [True])
         org.refresh_from_db()
         problem.refresh_from_db()
         first.refresh_from_db()

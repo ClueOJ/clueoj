@@ -973,10 +973,14 @@ class ContestRanking(ContestRankingBase):
     def is_frozen(self):
         return self.object.is_frozen and not self.can_edit
 
+    @cached_property
+    def ranking_revision(self):
+        return contest_ranking_revision(self.object.key)
+
     @property
     def cache_key(self):
         return f'contest_ranking_cache_{self.object.key}_{self.show_virtual}_{self.is_frozen}_' \
-               f'{self.request.LANGUAGE_CODE}_{contest_ranking_revision(self.object.key)}'
+               f'{self.request.LANGUAGE_CODE}_{self.ranking_revision}'
 
     @property
     def bypass_cache_ranking(self):
