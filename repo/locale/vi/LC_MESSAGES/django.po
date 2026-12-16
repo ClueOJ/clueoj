@@ -8781,11 +8781,32 @@ msgstr "Test đã được lưu trữ do không có bài nộp trong một kho�
 msgid "Restore tests from R2"
 msgstr "Khôi phục bài test từ R2"
 
+msgid "The test data is archived."
+msgstr "Dữ liệu test đã được lưu trữ."
+
+msgid "No archived test data is available to restore."
+msgstr "Không có bản lưu dữ liệu test để khôi phục."
+
 msgid "The test data is archived. Restore it from R2 before editing tests or changing batch scoring."
 msgstr "Dữ liệu test đã được lưu trữ. Hãy khôi phục từ R2 trước khi sửa test hoặc đổi cách tính điểm nhóm."
 
 msgid "Restoring from R2…"
 msgstr "Đang khôi phục từ R2…"
+
+msgid "Waiting for the storage catalog to update…"
+msgstr "Đang chờ cập nhật danh mục lưu trữ…"
+
+msgid "Restore from R2 failed. Try again."
+msgstr "Khôi phục từ R2 thất bại. Hãy thử lại."
+
+msgid "Restore from R2 was cancelled. Try again."
+msgstr "Đã hủy khôi phục từ R2. Hãy thử lại."
+
+msgid "Restore tracking expired. Try again to check for an active restore."
+msgstr "Đã hết thời gian theo dõi. Hãy thử lại để kiểm tra tiến trình khôi phục."
+
+msgid "Could not check restore status. Retrying…"
+msgstr "Chưa kiểm tra được trạng thái khôi phục. Đang thử lại…"
 
 msgid "Restoring test data from R2. This page will refresh automatically when it finishes."
 msgstr "Đang khôi phục bài test từ R2. Trang sẽ tự tải lại khi hoàn tất."

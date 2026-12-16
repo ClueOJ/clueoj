@@ -16,6 +16,7 @@ from django.http import Http404, HttpResponse, HttpResponseRedirect, JsonRespons
 from django.shortcuts import get_object_or_404, render
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.cache import add_never_cache_headers
 from django.utils.html import escape, format_html
 from django.utils.safestring import mark_safe
 from django.utils.translation import gettext as _, gettext_lazy
@@ -26,6 +27,7 @@ from judge.highlight_code import highlight_code
 from judge.models import Language, Problem, ProblemData, ProblemTestCase, Submission, \
     problem_data_storage
 from judge.models.problem_data import CUSTOM_CHECKERS, IO_METHODS
+from judge.models.storage import StorageProblemUsage
 from judge.utils.batch_scoring import editable_batch_policies, save_batch_policies
 from judge.utils.conservative import dependency_context, save_dependencies
 from judge.utils.problem_data import (ProblemDataCompiler, ProblemDataError, clear_inactive_problem_data,
@@ -525,13 +527,20 @@ class ProblemSubmissionDiff(TitleMixin, ProblemMixin, DetailView):
 
 
 class ProblemDataView(TitleMixin, ProblemManagerMixin):
+    restore_tracking_timeout = 900
+
     def get(self, request, *args, **kwargs):
-        problem = self.get_object()
+        self.object = problem = self.get_object()
+        if 'restore-status' in request.GET:
+            response = JsonResponse({'state': self._storage_restore_state()})
+            add_never_cache_headers(response)
+            return response
         if problem.subtask_tests_locked:
             from judge.utils.invocations import can_invoke
             return render(request, 'problem/data-locked.html', {'problem': problem,
                           'title': _('Test data locked'), 'batches': problem.subtask_score_config.get('full', []),
                           'can_invocations': can_invoke(request.user, problem),
+                          **self._storage_restore_context(self._archived_usage()),
                           **(dependency_context(problem) if request.user.is_superuser else {})})
         return super().get(request, *args, **kwargs)
 
@@ -576,13 +585,10 @@ class ProblemDataView(TitleMixin, ProblemManagerMixin):
         )
 
     def get_external_form(self, post=False, enabled_override=None):
-        instance = None
-        if ExternalProblem is not None:
-            instance = _problem_external_problem(self.object) or ExternalProblem(problem=self.object)
         return ExternalJudgeForm(
             data=self.request.POST if post else None,
             prefix='external',
-            instance=instance,
+            instance=_problem_external_problem(self.object),
             problem=self.object,
             enabled_override=enabled_override,
         )
@@ -635,7 +641,6 @@ class ProblemDataView(TitleMixin, ProblemManagerMixin):
             context['testcase_limit'] = settings.VNOJ_TESTCASE_HARD_LIMIT
             context['testcase_soft_limit'] = settings.VNOJ_TESTCASE_SOFT_LIMIT
         context['test_data_locked'] = self.object.is_locked
-        context['is_readonly_free_plan'] = self.free_plan_readonly
         context['free_plan_message'] = FREE_ORGANIZATION_PLAN_MESSAGE
         context['is_mirror_problem'] = self.object.is_mirror
         context['is_external_problem'] = _problem_has_external_problem(self.object)
@@ -656,13 +661,10 @@ class ProblemDataView(TitleMixin, ProblemManagerMixin):
         target = self._storage_target()
         context['tests_applied_empty'] = not target.is_locked and has_applied_empty_tests(target)
         archived_usage = self._archived_usage()
-        context['storage_archived'] = archived_usage is not None
+        context.update(self._storage_restore_context(archived_usage))
         context['batch_policy_rows'] = (editable_batch_policies(self.object)
                                        if archived_usage is None and not self.object.is_mirror and
                                        self.object.is_manually_managed else [])
-        context['storage_restore_in_flight'] = archived_usage is not None and bool(
-            cache.get('storage:data-page:restoring:%s' % archived_usage.problem_id)
-        )
         if self.request.user.is_superuser:
             context.update(dependency_context(self.object))
         return context
@@ -673,21 +675,75 @@ class ProblemDataView(TitleMixin, ProblemManagerMixin):
     def _archived_usage(self):
         return archived_test_data_usage(self._storage_target())
 
+    @staticmethod
+    def _storage_restore_key(usage):
+        # A later eviction of the same snapshot creates a new missing observation.
+        observed_at = usage.observed_at.isoformat() if usage.observed_at else ''
+        return f'storage:data-page:restore:{usage.problem_id}:{usage.snapshot_generation}:{observed_at}'
+
+    def _storage_restore_context(self, usage):
+        return {
+            'storage_archived': usage is not None,
+            'is_readonly_free_plan': self.free_plan_readonly,
+            'storage_restore_in_flight': bool(
+                usage is not None and not self.free_plan_readonly and cache.get(self._storage_restore_key(usage))
+            ),
+        }
+
+    def _storage_restore_state(self):
+        from judge.utils import storage_client
+        if self.free_plan_readonly or not getattr(settings, 'STORAGE_PLATFORM_ENABLED', False):
+            raise Http404()
+        usage = self._archived_usage()
+        if usage is None:
+            target = self._storage_target()
+            present = not has_applied_empty_tests(target) and StorageProblemUsage.objects.filter(
+                problem=target, catalog_state='present', local_status='present',
+            ).exists()
+            return 'ready' if present else 'idle'
+
+        key = self._storage_restore_key(usage)
+        job_id = cache.get(key)
+        if not job_id:
+            return 'idle'
+        if job_id == 'ready':
+            return 'finalizing'
+        job = storage_client.get_job(job_id)
+        state = job.get('state') if job else None
+        if state in ('pending', 'running'):
+            cache.touch(key, self.restore_tracking_timeout)
+            return state
+        if state == 'completed':
+            return 'finalizing'
+        if state in ('failed', 'cancelled'):
+            return state
+        return 'unavailable'
+
     def _restore_archived_storage(self, request):
-        from judge.tasks.storage import storage_sync_after_restore
+        from judge.tasks.storage import storage_sync_after_restore, storage_sync_catalog
         from judge.utils import storage_client
         target = self._storage_target()
         if has_applied_empty_tests(target):
             return generic_message(request, _('Test data is empty'),
                                    _('An empty test set has been applied. Add tests and apply them to resume judging.'),
                                    status=409)
+        usage = archived_test_data_usage(target)
+        if usage is None:
+            return generic_message(request, _('Restore tests from R2'),
+                                   _('No archived test data is available to restore.'), status=409)
         result = storage_client.ensure_problem_ready(str(target.pk))
-        if result.get('ready') is True or result.get('state') == storage_client.READY_STATE_RESTORING:
-            cache.set('storage:data-page:restoring:%s' % target.pk, 1, 900)
-            job_id = result.get('job_id')
-            if job_id:
-                storage_sync_after_restore.delay(job_id)
-        return HttpResponseRedirect(request.get_full_path())
+        key = self._storage_restore_key(usage)
+        job_id = result.get('job_id')
+        if result.get('ready') is True:
+            cache.set(key, 'ready', self.restore_tracking_timeout)
+            storage_sync_catalog.apply_async(countdown=3)
+        elif result.get('state') == storage_client.READY_STATE_RESTORING and job_id:
+            cache.set(key, job_id, self.restore_tracking_timeout)
+            storage_sync_after_restore.delay(job_id)
+        else:
+            return generic_message(request, _('Restore tests from R2'),
+                                   _('Restore from R2 could not be queued.'), status=503)
+        return HttpResponseRedirect(request.path)
 
     def check_valid(self, mirror_form, external_form, data_form, cases_formset):
         if not mirror_form.is_valid() or not external_form.is_valid():
@@ -770,8 +826,6 @@ class ProblemDataView(TitleMixin, ProblemManagerMixin):
             return generic_message(request, _('Free organization plan'), FREE_ORGANIZATION_PLAN_MESSAGE, status=403)
 
         self.object = problem = self.get_object()
-        if request.POST.get('action') == 'restore-storage':
-            return self._restore_archived_storage(request)
         if request.POST.get('action') == 'save-batch-scoring':
             self._scoring_only = True
             try:
@@ -782,8 +836,6 @@ class ProblemDataView(TitleMixin, ProblemManagerMixin):
         if problem.is_manually_managed:
             return generic_message(request, _('Batch scoring'),
                                    _('Manually managed problems only support scoring edits here.'), status=400)
-        # Constructing an unsaved ExternalProblem form instance populates the
-        # reverse one-to-one cache. Inspect persisted state before that happens.
         had_external_problem = _problem_has_external_problem(problem)
         was_mirror = problem.is_mirror
         old_data = getattr(problem, 'data_files', None)

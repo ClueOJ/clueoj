@@ -7,6 +7,7 @@
             · <a href="{{ url('problem_edit', problem.code) }}#subtask-score-controls">{{ _('Cumulative subtask scoring') }}</a>
         {% endif %}
     </p>
+    {% include "problem/data-restore.html" %}
     <table class="table striped">
         <thead><tr><th>{{ _('Subtask') }}</th><th>{{ _('Points') }}</th><th>{{ _('Batch scoring') }}</th></tr></thead>
         <tbody>{% for batch in batches %}
