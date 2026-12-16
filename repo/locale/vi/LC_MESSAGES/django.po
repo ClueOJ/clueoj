@@ -1081,6 +1081,10 @@ msgstr "Các bài tập phải có thứ tự khác nhau."
 msgid "Contest duration cannot be longer than %d days"
 msgstr "Thời gian diễn ra contest không được kéo dài quá %d ngày"
 
+#, python-format
+msgid "Contests in free organizations cannot last longer than %(days)d days."
+msgstr "Kỳ thi của tổ chức miễn phí chỉ được kéo dài tối đa %(days)d ngày."
+
 #: judge/forms.py:672
 #, python-format
 msgid "Contest id must starts with `%s`"

@@ -46,6 +46,7 @@ from judge.tasks.contest import contest_ranking_revision
 from judge.utils.celery import redirect_to_task_status, task_status_by_id, task_status_url_by_id
 from judge.utils.cms import parse_csv_ranking
 from judge.utils.opengraph import generate_opengraph
+from judge.utils.organization import OrganizationContestDurationError, validate_organization_contest_duration
 from judge.utils.organization_slug import OrganizationSlugError
 from judge.utils.problems import _get_result_data, user_attempted_ids, user_completed_ids
 from judge.utils.ranker import ranker
@@ -375,20 +376,26 @@ class ContestClone(ContestMixin, PermissionRequiredMixin, TitleMixin, SingleObje
     def form_valid(self, form):
         contest = self.object
 
-        tags = list(contest.tags.all())
-        organizations = list(contest.organizations.all())
-        private_contestants = list(contest.private_contestants.all())
-        view_contest_scoreboard = list(contest.view_contest_scoreboard.all())
-        contest_problems = list(contest.contest_problems.all())
-        old_key = contest.key
-
-        contest.pk = None
-        contest.is_visible = False
-        contest.user_count = 0
-        contest.virtual_count = 0
-        contest.locked_after = None
-        contest.key = form.cleaned_data['key']
         with revisions.create_revision(atomic=True):
+            organizations = list(contest.organizations.select_for_update().order_by('pk'))
+            try:
+                validate_organization_contest_duration(contest.start_time, contest.end_time, organizations)
+            except OrganizationContestDurationError as exc:
+                form.add_error(None, exc)
+                return self.form_invalid(form)
+
+            tags = list(contest.tags.all())
+            private_contestants = list(contest.private_contestants.all())
+            view_contest_scoreboard = list(contest.view_contest_scoreboard.all())
+            contest_problems = list(contest.contest_problems.all())
+            old_key = contest.key
+
+            contest.pk = None
+            contest.is_visible = False
+            contest.user_count = 0
+            contest.virtual_count = 0
+            contest.locked_after = None
+            contest.key = form.cleaned_data['key']
             contest.save()
             contest.tags.set(tags)
             contest.organizations.set(organizations)
@@ -1460,6 +1467,8 @@ class CreateContest(PermissionRequiredMixin, TitleMixin, CreateView):
                     revisions.set_user(self.request.user)
             except OrganizationSlugError as exc:
                 form.add_error('key', exc)
+            except OrganizationContestDurationError as exc:
+                form.add_error('end_time', exc)
             else:
                 on_new_contest.delay(contest_id=self.object.pk)
                 return HttpResponseRedirect(self.get_success_url())

@@ -1,10 +1,14 @@
-from django.core.exceptions import ValidationError
-from django.test import SimpleTestCase, TestCase
+from datetime import date, timedelta
+
+from django.core.exceptions import NON_FIELD_ERRORS, ValidationError
+from django.test import SimpleTestCase, TestCase, override_settings
+from django.urls import reverse
 from django.utils import timezone
 
 from judge.models import Contest, ContestParticipation, ContestTag
 from judge.models.contest import MinValueOrNoneValidator
-from judge.models.tests.util import CommonDataMixin, create_contest, create_contest_participation, create_user
+from judge.models.tests.util import CommonDataMixin, create_contest, create_contest_participation, create_organization, \
+    create_user
 
 
 class ContestTestCase(CommonDataMixin, TestCase):
@@ -831,6 +835,102 @@ class ContestTestCase(CommonDataMixin, TestCase):
         self.assertFalse(participation.spectate)
         self.assertEqual(participation.start, participation.real_start)
         self.assertIsInstance(participation.end_time, timezone.datetime)
+
+
+class OrganizationContestDurationTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.owner = create_user('contest_duration_owner', user_permissions=(
+            'create_private_contest', 'clone_contest', 'edit_own_contest',
+        ))
+        cls.free = create_organization(name='Free Org', slug='free-org', admins=(cls.owner.username,))
+        cls.paid = create_organization(name='Paid Org', slug='paid-org', admins=(cls.owner.username,),
+                                       paid_until=date(2100, 1, 1))
+        cls.start_time = timezone.now().replace(microsecond=0)
+
+    def setUp(self):
+        self.client.defaults['HTTP_HOST'] = 'localhost'
+        self.client.force_login(self.owner)
+
+    def contest_data(self, key, duration):
+        return {
+            'key': key, 'name': key, 'start_time': self.start_time.isoformat(),
+            'end_time': (self.start_time + duration).isoformat(), 'format_name': 'default',
+            'scoreboard_visibility': Contest.SCOREBOARD_VISIBLE, 'frozen_last_minutes': 0,
+            'contest_problems-TOTAL_FORMS': 0, 'contest_problems-INITIAL_FORMS': 0,
+        }
+
+    def test_free_organization_can_create_contest_lasting_exactly_seven_days(self):
+        url = reverse('contest_create_organization', args=(self.free.slug,))
+        duration = timedelta(days=7)
+        response = self.client.post(url, self.contest_data('freeorg_allowed', duration))
+        self.assertRedirects(response, reverse('contest_view', args=('freeorg_allowed',)), fetch_redirect_response=False)
+        contest = Contest.objects.get(key='freeorg_allowed', organizations=self.free)
+        self.assertEqual(contest.end_time - contest.start_time, duration)
+
+    def test_free_organization_with_long_contest_permission_cannot_exceed_seven_days(self):
+        user = create_user('long_contest_owner', user_permissions=('create_private_contest', 'long_contest_duration'))
+        self.free.admins.add(user.profile)
+        self.client.force_login(user)
+        url = reverse('contest_create_organization', args=(self.free.slug,))
+        response = self.client.post(url, self.contest_data('freeorg_over_limit', timedelta(days=7, seconds=1)))
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.context['form'].has_error('end_time', 'free_organization_contest_duration_too_long'))
+        self.assertFalse(Contest.objects.filter(key='freeorg_over_limit').exists())
+
+    @override_settings(VNOJ_FREE_ORGANIZATION_CONTEST_DURATION_LIMIT=3)
+    def test_organization_contest_duration_uses_configured_limit(self):
+        url = reverse('contest_create_organization', args=(self.free.slug,))
+        response = self.client.post(url, self.contest_data('freeorg_custom_limit', timedelta(days=3, seconds=1)))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Contests in free organizations cannot last longer than 3 days.')
+        self.assertFalse(Contest.objects.filter(key='freeorg_custom_limit').exists())
+
+    @override_settings(VNOJ_CONTEST_DURATION_LIMIT=10)
+    def test_paid_organization_keeps_generic_contest_duration_rules(self):
+        url = reverse('contest_create_organization', args=(self.paid.slug,))
+        response = self.client.post(url, self.contest_data('paidorg_allowed', timedelta(days=8)))
+        self.assertRedirects(response, reverse('contest_view', args=('paidorg_allowed',)), fetch_redirect_response=False)
+        response = self.client.post(url, self.contest_data('paidorg_over_limit', timedelta(days=11)))
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.context['form'].has_error(NON_FIELD_ERRORS, 'contest_duration_too_long'))
+        self.assertFalse(Contest.objects.filter(key='paidorg_over_limit').exists())
+
+    def test_temporary_paid_plan_is_treated_as_paid(self):
+        self.free.temporary_paid_until = date(2100, 1, 1)
+        self.free.save(update_fields=['temporary_paid_until'])
+        url = reverse('contest_create_organization', args=(self.free.slug,))
+        response = self.client.post(url, self.contest_data('freeorg_temp_paid', timedelta(days=8)))
+        self.assertRedirects(response, reverse('contest_view', args=('freeorg_temp_paid',)),
+                             fetch_redirect_response=False)
+
+    def test_free_organization_cannot_clone_a_contest_longer_than_the_limit(self):
+        source = create_contest(key='freeorg_legacy', organizations=(self.free.name,), authors=(self.owner.username,),
+                                start_time=self.start_time, end_time=self.start_time + timedelta(days=8))
+        url = reverse('contest_clone', args=(source.key,))
+        response = self.client.post(url, {'key': 'freeorg_clone'})
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.context['form'].has_error(NON_FIELD_ERRORS,
+                                                           'free_organization_contest_duration_too_long'))
+        self.assertFalse(Contest.objects.filter(key='freeorg_clone').exists())
+
+        Contest.objects.filter(pk=source.pk).update(end_time=self.start_time + timedelta(days=7))
+        response = self.client.post(url, {'key': 'freeorg_clone'})
+        self.assertRedirects(response, reverse('contest_edit', args=('freeorg_clone',)), fetch_redirect_response=False)
+        self.assertTrue(Contest.objects.filter(key='freeorg_clone', organizations=self.free).exists())
+
+    def test_existing_long_free_organization_contest_can_still_be_edited(self):
+        duration = timedelta(days=8)
+        contest = create_contest(key='freeorg_existing', organizations=(self.free.name,),
+                                 authors=(self.owner.username,), start_time=self.start_time,
+                                 end_time=self.start_time + duration)
+        data = self.contest_data(contest.key, duration)
+        data['name'] = 'Updated name'
+        response = self.client.post(reverse('contest_edit', args=(contest.key,)), data)
+        self.assertRedirects(response, reverse('contest_view', args=(contest.key,)), fetch_redirect_response=False)
+        contest.refresh_from_db()
+        self.assertEqual(contest.name, 'Updated name')
+        self.assertEqual(contest.end_time - contest.start_time, duration)
 
 
 class ContestTagTestCase(TestCase):
