@@ -26,6 +26,7 @@ from judge.models import BlogPost, Contest, ContestAnnouncement, ContestProblem,
     ExamCategory, ExamHostLocation, ExamProvince, ExamTag, Organization, Problem, Profile, Solution, Submission, \
     WebAuthnCredential
 from judge.utils.organization import get_organization_code_prefix, has_organization_code_prefix
+from judge.utils.organization_slug import format_slug_change_time, slug_change_available_at
 from judge.widgets import HeavyPreviewPageDownWidget, HeavySelect2MultipleWidget, HeavySelect2Widget, MartorWidget, \
     Select2MultipleWidget, Select2Widget
 from judge.widgets.statement import StatementFileInput
@@ -513,6 +514,35 @@ class OrganizationForm(ModelForm):
                     attrs={'style': 'width: 100%'},
                 ),
             })
+
+
+class OrganizationEditForm(OrganizationForm):
+    MAX_ADMINS = 6
+    admin_limit_message = _('An organization can have at most %(limit)d administrators.')
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['admins'].help_text = self.admin_limit_message % {'limit': self.MAX_ADMINS}
+        available_at = slug_change_available_at(self.instance)
+        if available_at and timezone.now() < available_at:
+            self.fields['slug'].help_text = _('You can change this slug again on %(time)s.') % {
+                'time': format_slug_change_time(available_at),
+            }
+        else:
+            self.fields['slug'].help_text = _(
+                'Changing the slug also changes problem codes and contest keys. A change is allowed once every 7 days.',
+            )
+
+    def clean_admins(self):
+        admins = super().clean_admins()
+        if admins.count() > self.MAX_ADMINS:
+            raise ValidationError(
+                self.admin_limit_message, code='too_many_admins', params={'limit': self.MAX_ADMINS},
+            )
+        return admins
+
+    class Meta(OrganizationForm.Meta):
+        fields = ['name', 'slug', *OrganizationForm.Meta.fields[1:]]
 
 
 class CustomAuthenticationForm(AuthenticationForm):

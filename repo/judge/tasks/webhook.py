@@ -119,12 +119,12 @@ def on_new_problem(problem_code, is_suggested=False):
 
 
 @shared_task
-def on_new_contest(contest_key):
+def on_new_contest(contest_key=None, *, contest_id=None):
     webhook = get_webhook_url('on_new_contest')
     if webhook is None or settings.SITE_FULL_URL is None:
         return
 
-    contest = Contest.objects.get(key=contest_key)
+    contest = Contest.objects.get(**({'pk': contest_id} if contest_id is not None else {'key': contest_key}))
     author = contest.authors.first()
 
     url = settings.SITE_FULL_URL + contest.get_absolute_url()

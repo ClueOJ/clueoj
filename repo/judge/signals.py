@@ -89,7 +89,14 @@ def _exam_tag_ids_for_problem(problem_id):
 def problem_update(sender, instance, **kwargs):
     if hasattr(instance, '_updating_stats_only'):
         return
+    old_code = getattr(instance, '_organization_rename_old_code', None)
+    if old_code is not None:
+        transaction.on_commit(lambda: invalidate_problem(instance, old_code))
+    else:
+        invalidate_problem(instance)
 
+
+def invalidate_problem(instance, old_code=None):
     related_problem_ids = set(getattr(instance, '_mirror_cache_related_ids', set()) or set())
     related_problem_ids.add(instance.id)
 
@@ -133,6 +140,11 @@ def problem_update(sender, instance, **kwargs):
             cached_pdf_filename = get_pdf_path('%s.%s.pdf' % (problem_code, lang))
             if cached_pdf_filename is not None:
                 unlink_if_exists(cached_pdf_filename)
+    if old_code is not None:
+        for lang, _ in settings.LANGUAGES:
+            cached_pdf_filename = get_pdf_path('%s.%s.pdf' % (old_code, lang))
+            if cached_pdf_filename is not None:
+                unlink_if_exists(cached_pdf_filename)
     queue_exams_snapshot_rebuild()
     for exam_tag_id in _exam_tag_ids_for_problem(instance.id):
         queue_exam_progress_rebuild(exam_tag_id)
@@ -155,6 +167,18 @@ def problem_delete(sender, instance, **kwargs):
     exam_tag_ids = set(getattr(instance, '_exam_tag_ids_before_delete', set()))
     for exam_tag_id in exam_tag_ids:
         queue_exam_progress_rebuild(exam_tag_id)
+
+
+@receiver(m2m_changed, sender=Problem.organizations.through)
+@receiver(m2m_changed, sender=Contest.organizations.through)
+def lock_organizations_for_slug_edit(sender, instance, action, reverse, pk_set, using, **kwargs):
+    if action not in ('pre_add', 'pre_remove', 'pre_clear'):
+        return
+    org_ids = {instance.pk} if reverse else pk_set
+    if org_ids is None:
+        org_ids = instance.organizations.using(using).values('pk')
+    list(Organization.objects.using(using).select_for_update().filter(pk__in=org_ids)
+         .order_by('pk').values_list('pk', flat=True))
 
 
 @receiver(m2m_changed, sender=Problem.organizations.through)
@@ -212,9 +236,13 @@ def contest_update(sender, instance, **kwargs):
     if hasattr(instance, '_updating_stats_only'):
         return
 
-    cache.delete_many(['generated-meta-contest:%d' % instance.id] +
-                      [make_template_fragment_key('contest_html', (instance.id, engine))
-                       for engine in EFFECTIVE_MATH_ENGINES])
+    keys = ['generated-meta-contest:%d' % instance.id] + [
+        make_template_fragment_key('contest_html', (instance.id, engine)) for engine in EFFECTIVE_MATH_ENGINES
+    ]
+    if kwargs.get('update_fields') == {'key'}:
+        transaction.on_commit(lambda: cache.delete_many(keys))
+    else:
+        cache.delete_many(keys)
 
 
 @receiver(post_save, sender=ExamTag)
@@ -284,8 +312,12 @@ def contest_submission_delete(sender, instance, **kwargs):
 
 @receiver(post_save, sender=Organization)
 def organization_update(sender, instance, **kwargs):
-    cache.delete_many([make_template_fragment_key('organization_html', (instance.id, engine))
-                       for engine in EFFECTIVE_MATH_ENGINES])
+    keys = [make_template_fragment_key('organization_html', (instance.id, engine))
+            for engine in EFFECTIVE_MATH_ENGINES]
+    if getattr(instance, '_organization_slug_changed', False):
+        transaction.on_commit(lambda: cache.delete_many(keys))
+    else:
+        cache.delete_many(keys)
 
 
 def check_organization_member_capacity(instance, reverse, pk_set, using, *, admin_relation=False):

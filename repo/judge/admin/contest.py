@@ -237,7 +237,7 @@ class ContestAdmin(NoBatchDeleteMixin, VersionAdmin):
         if form.changed_data and any(
             f in form.changed_data for f in ('frozen_last_minutes', 'format_config', 'format_name')
         ):
-            self._rescore(obj.key)
+            self._rescore(obj.pk)
             self._rescored = True
 
         if form.changed_data and 'locked_after' in form.changed_data:
@@ -247,7 +247,7 @@ class ContestAdmin(NoBatchDeleteMixin, VersionAdmin):
         super().save_related(request, form, formsets, change)
         # Only rescored if we did not already do so in `save_model`
         if not self._rescored and any(formset.has_changed() for formset in formsets):
-            self._rescore(form.cleaned_data['key'])
+            self._rescore(form.instance.pk)
 
     def has_change_permission(self, request, obj=None):
         if not request.user.has_perm('judge.edit_own_contest'):
@@ -256,9 +256,9 @@ class ContestAdmin(NoBatchDeleteMixin, VersionAdmin):
             return True
         return obj.is_editable_by(request.user)
 
-    def _rescore(self, contest_key):
+    def _rescore(self, contest_id):
         from judge.tasks import rescore_contest
-        transaction.on_commit(rescore_contest.s(contest_key).delay)
+        transaction.on_commit(rescore_contest.s(contest_id=contest_id).delay)
 
     def make_visible(self, request, queryset):
         if not request.user.has_perm('judge.change_contest_visibility'):

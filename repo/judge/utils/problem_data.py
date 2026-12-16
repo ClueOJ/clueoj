@@ -290,10 +290,14 @@ class ProblemDataStorage(FileSystemStorage):
 
     def rename(self, old, new, lock_key=None):
         with problem_data_multi_lock(lock_key or 'rename:%s:%s' % (old, new)):
-            os.makedirs(os.path.dirname(self.path(new)), exist_ok=True)
-            result = os.rename(self.path(old), self.path(new))
-            _fsync_dir(os.path.dirname(self.path(new)))
-            return result
+            return self.rename_locked(old, new)
+
+    def rename_locked(self, old, new):
+        """Move a directory while the caller holds its problem data lock."""
+        destination = self.path(new)
+        os.makedirs(os.path.dirname(destination), exist_ok=True)
+        os.rename(self.path(old), destination)
+        _fsync_dir(os.path.dirname(destination))
 
 
 class ProblemDataError(Exception):

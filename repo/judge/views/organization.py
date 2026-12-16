@@ -6,10 +6,10 @@ from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin, PermissionRequiredMixin
 from django.contrib.auth.models import Group, Permission
 from django.core import signing
-from django.core.exceptions import ImproperlyConfigured, PermissionDenied
+from django.core.exceptions import ImproperlyConfigured, PermissionDenied, ValidationError
 from django.core.management.base import CommandError
 from django.core.paginator import EmptyPage
-from django.db import connections, transaction
+from django.db import IntegrityError, connections, transaction
 from django.db.models import Count, FilteredRelation, Q
 from django.db.models.expressions import F, Value
 from django.db.models.functions import Coalesce
@@ -25,13 +25,16 @@ from django.views.generic import CreateView, DetailView, FormView, ListView, Upd
 from django.views.generic.detail import SingleObjectMixin, SingleObjectTemplateResponseMixin
 from reversion import revisions
 
-from judge.forms import FREE_ORGANIZATION_PLAN_MESSAGE, OrganizationForm
+from judge.forms import FREE_ORGANIZATION_PLAN_MESSAGE, OrganizationEditForm, OrganizationForm
 from judge.models import BlogPost, Comment, Contest, Language, Organization, OrganizationRequest, Problem, Profile
 from judge.tasks import on_new_problem
 from judge.utils.infinite_paginator import InfinitePage, InfinitePaginationMixin
 from judge.utils.organization import default_paid_until, get_organization_code_prefix, organization_today
+from judge.utils.organization_slug import OrganizationSlugError, lock_organization_for_identifier, \
+    lock_organization_for_problem, organization_slug_edit, organization_slug_taken
 from judge.utils.polygon_import import import_polygon_package
 from judge.utils.ranker import ranker
+from judge.utils.url import get_absolute_url
 from judge.utils.views import DiggPaginatorMixin, QueryStringSortMixin, TitleMixin, generic_message
 from judge.views.blog import BlogPostCreate, PostListBase
 from judge.views.contests import ContestList, CreateContest
@@ -739,7 +742,7 @@ class CreateOrganization(PermissionRequiredMixin, TitleMixin, CreateView):
 class EditOrganization(LoginRequiredMixin, TitleMixin, AdminOrganizationMixin, UpdateView):
     template_name = 'organization/edit.html'
     model = Organization
-    form_class = OrganizationForm
+    form_class = OrganizationEditForm
 
     def get_title(self):
         return _('Editing %s') % self.object.name
@@ -756,10 +759,25 @@ class EditOrganization(LoginRequiredMixin, TitleMixin, AdminOrganizationMixin, U
         return object
 
     def form_valid(self, form):
-        with revisions.create_revision(atomic=True):
-            revisions.set_comment(_('Edited from site'))
-            revisions.set_user(self.request.user)
-            return super(EditOrganization, self).form_valid(form)
+        try:
+            with organization_slug_edit() as edit, revisions.create_revision(atomic=True):
+                edit.apply(form.instance, form.initial['slug'], self.request.user, apply_cooldown=True)
+                revisions.set_comment(_('Edited from site'))
+                revisions.set_user(self.request.user)
+                return super().form_valid(form)
+        except OrganizationSlugError as exc:
+            form.add_error('slug', exc)
+        except IntegrityError:
+            if not organization_slug_taken(form.instance):
+                raise
+            form.add_error('slug', _('This organization slug is already in use.'))
+        return self.form_invalid(form)
+
+    def get_success_url(self):
+        url = super().get_success_url()
+        if self.is_in_organization_subdomain() and getattr(self.object, '_organization_slug_changed', False):
+            return get_absolute_url(url, settings.SITE_FULL_URL)
+        return url
 
 
 class KickUserWidgetView(LoginRequiredMixin, AdminOrganizationMixin, SingleObjectMixin, View):
@@ -1009,12 +1027,17 @@ class ProblemCreateOrganization(PaidOrganizationFeatureMixin, ProblemCreate):
 
     def form_valid(self, form):
         with revisions.create_revision(atomic=True):
+            try:
+                organization = lock_organization_for_problem(self.organization.pk, form.cleaned_data['code'])
+            except ValidationError as exc:
+                form.add_error('code', exc)
+                return self.form_invalid(form)
             self.object = problem = form.save()
             problem.authors.add(self.request.user.profile)
             problem.allowed_languages.set(Language.objects.filter(include_in_problem=True))
 
             problem.is_organization_private = True
-            problem.organizations.add(self.organization)
+            problem.organizations.add(organization)
             problem.date = timezone.now()
             self.save_statement(form, problem)
             problem.save()
@@ -1065,11 +1088,12 @@ class ProblemImportPolygonOrganization(PaidOrganizationFeatureMixin, ProblemImpo
 
             try:
                 with revisions.create_revision(atomic=True):
+                    organization = lock_organization_for_problem(self.organization.pk, form.cleaned_data['code'])
                     problem = import_polygon_package(
                         form.cleaned_data['package'],
                         problem_code=form.cleaned_data['code'],
                         authors=[self.request.user.profile],
-                        organization=self.organization,
+                        organization=organization,
                         interactive=False,
                         ignore_zero_point_batches=form.cleaned_data['ignore_zero_point_batches'],
                         ignore_zero_point_cases=form.cleaned_data['ignore_zero_point_cases'],
@@ -1084,11 +1108,14 @@ class ProblemImportPolygonOrganization(PaidOrganizationFeatureMixin, ProblemImpo
                     if not problem.is_organization_private:
                         problem.is_organization_private = True
                         problem.save(update_fields=['is_organization_private'])
-                    if not problem.organizations.filter(pk=self.organization.pk).exists():
-                        problem.organizations.add(self.organization)
+                    if not problem.organizations.filter(pk=organization.pk).exists():
+                        problem.organizations.add(organization)
                     self._apply_exam_tag_metadata(problem, form)
                     revisions.set_comment(_('Imported from Polygon package'))
                     revisions.set_user(self.request.user)
+            except ValidationError as exc:
+                form.add_error('code', exc)
+                return self.form_invalid(form)
             except CommandError as e:
                 form.add_error(None, str(e))
                 return self.form_invalid(form)
@@ -1140,8 +1167,10 @@ class ContestCreateOrganization(AdminOrganizationMixin, CreateContest):
         return self.organization.pk
 
     def save_contest_form(self, form):
+        prefix_error = None if self.request.user.is_superuser else _('Contest key must start with %(prefix)s.')
+        organization = lock_organization_for_identifier(self.organization.pk, form.cleaned_data['key'], prefix_error)
         self.object = form.save()
         self.object.authors.add(self.request.profile)
         self.object.is_organization_private = True
-        self.object.organizations.add(self.organization)
+        self.object.organizations.add(organization)
         self.object.save()

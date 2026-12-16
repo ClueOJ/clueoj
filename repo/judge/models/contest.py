@@ -222,6 +222,33 @@ class Contest(models.Model):
                                                        'Leave it blank to disable.'),
                                            blank=True, default='', max_length=255)
 
+    _saved_key = None
+
+    @classmethod
+    def from_db(cls, db, field_names, values):
+        instance = super().from_db(db, field_names, values)
+        instance._saved_key = instance.__dict__.get('key')
+        return instance
+
+    def refresh_from_db(self, using=None, fields=None):
+        super().refresh_from_db(using=using, fields=fields)
+        if fields is None or 'key' in fields:
+            self._saved_key = self.__dict__.get('key')
+
+    def save(self, *args, **kwargs):
+        fields = kwargs.get('update_fields')
+        if (not self._state.adding and self.pk is not None and not kwargs.get('force_insert') and fields is None and
+                self._saved_key is not None and self.__dict__.get('key') == self._saved_key):
+            # A full save of an unchanged key must not undo a concurrent organization rename.
+            fields = kwargs['update_fields'] = {
+                field.name for field in self._meta.concrete_fields
+                if not field.primary_key and field.name != 'key' and field.attname in self.__dict__
+            }
+        result = super().save(*args, **kwargs)
+        if fields is None or 'key' in fields:
+            self._saved_key = self.__dict__.get('key')
+        return result
+
     @cached_property
     def format_class(self):
         return contest_format.formats[self.format_name]
