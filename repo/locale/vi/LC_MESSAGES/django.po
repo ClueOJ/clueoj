@@ -10143,3 +10143,66 @@ msgstr "Nộp bài hàng loạt"
 
 msgid "Import users"
 msgstr "Nhập người dùng"
+
+msgid "Changing the slug also changes problem codes and contest keys. A change is allowed once every 7 days."
+msgstr "Đổi slug cũng sẽ đổi mã bài tập và mã kỳ thi. Slug chỉ được đổi một lần mỗi 7 ngày."
+
+msgid "An organization can have at most %(limit)d administrators."
+msgstr "Mỗi tổ chức chỉ được có tối đa %(limit)d quản trị viên."
+
+msgid "You can change this slug again on %(time)s."
+msgstr "Bạn có thể đổi slug lần tiếp theo vào %(time)s."
+
+msgid "The organization slug changed. Reload the page and try again."
+msgstr "Slug của tổ chức vừa thay đổi. Hãy tải lại trang và thử lại."
+
+msgid "This organization slug is already in use."
+msgstr "Slug này đã được một tổ chức sử dụng."
+
+msgid "Choose a slug that gives the organization a different problem code prefix."
+msgstr "Hãy chọn slug tạo ra tiền tố mã bài khác cho tổ chức."
+
+msgid "You need permission to edit every shared problem before changing the slug."
+msgstr "Bạn cần quyền sửa tất cả bài dùng chung để đổi slug."
+
+msgid "Choose a slug that gives the organization a different contest key prefix."
+msgstr "Hãy chọn slug tạo ra tiền tố mã kỳ thi khác cho tổ chức."
+
+msgid "You need permission to edit every shared contest before changing the slug."
+msgstr "Bạn cần quyền sửa tất cả kỳ thi dùng chung để đổi slug."
+
+msgid "Contest key \"%(key)s\" is already in use."
+msgstr "Mã kỳ thi \"%(key)s\" đã tồn tại."
+
+msgid "Contest key \"%(code)s\" cannot be used: %(reason)s"
+msgstr "Không thể dùng mã kỳ thi \"%(code)s\": %(reason)s"
+
+msgid "Contest key must start with %(prefix)s."
+msgstr "Mã kỳ thi phải bắt đầu bằng %(prefix)s."
+
+msgid "Problem code \"%(code)s\" is already in use."
+msgstr "Mã bài \"%(code)s\" đã tồn tại."
+
+msgid "Problem code \"%(code)s\" cannot be used: %(reason)s"
+msgstr "Không thể dùng mã bài \"%(code)s\": %(reason)s"
+
+msgid "Problem code must start with %(prefix)s."
+msgstr "Mã bài phải bắt đầu bằng %(prefix)s."
+
+msgid "The test data directory for \"%(code)s\" already exists."
+msgstr "Thư mục dữ liệu chấm cho mã \"%(code)s\" đã tồn tại."
+
+msgid "Could not move the test data. Try again later."
+msgstr "Không thể chuyển dữ liệu chấm. Hãy thử lại sau."
+
+msgid "Could not restore all test data directories. Contact a site administrator."
+msgstr "Không thể khôi phục toàn bộ thư mục dữ liệu chấm. Hãy liên hệ quản trị viên."
+
+msgid "Wait for active submissions to finish before changing the slug."
+msgstr "Hãy đợi các lượt nộp đang chấm hoàn tất trước khi đổi slug."
+
+msgid "This revision predates a slug change. Edit the current organization instead."
+msgstr "Phiên bản này có slug cũ. Hãy sửa tổ chức từ trang chỉnh sửa hiện tại."
+
+msgid "The problem code changed. Reload the page and try again."
+msgstr "Mã bài vừa thay đổi. Hãy tải lại trang và thử lại."

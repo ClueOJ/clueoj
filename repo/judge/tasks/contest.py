@@ -2,9 +2,11 @@ import fnmatch
 import json
 import os
 import re
+from uuid import uuid4
 
 from celery import shared_task
 from django.conf import settings
+from django.core.cache import cache
 from django.core.exceptions import ImproperlyConfigured
 from django.core.files.storage import default_storage
 from django.utils.translation import gettext as _
@@ -18,9 +20,17 @@ __all__ = ('rescore_contest', 'run_moss', 'prepare_contest_data')
 rewildcard = re.compile(r'\*+')
 
 
+def contest_ranking_revision(contest_key):
+    return cache.get('contest_ranking_revision_' + contest_key, '')
+
+
+def invalidate_contest_ranking(contest_key):
+    cache.set('contest_ranking_revision_' + contest_key, uuid4().hex, timeout=None)
+
+
 @shared_task(bind=True)
-def rescore_contest(self, contest_key):
-    contest = Contest.objects.get(key=contest_key)
+def rescore_contest(self, contest_key=None, *, contest_id=None):
+    contest = Contest.objects.get(**({'pk': contest_id} if contest_id is not None else {'key': contest_key}))
     participations = contest.users
 
     rescored = 0
@@ -30,16 +40,18 @@ def rescore_contest(self, contest_key):
             rescored += 1
             if rescored % 10 == 0:
                 p.done = rescored
+    contest.refresh_from_db(fields=['key'])
+    invalidate_contest_ranking(contest.key)
     return rescored
 
 
 @shared_task(bind=True)
-def run_moss(self, contest_key):
+def run_moss(self, contest_key=None, *, contest_id=None):
     moss_api_key = settings.MOSS_API_KEY
     if moss_api_key is None:
         raise ImproperlyConfigured('No MOSS API Key supplied')
 
-    contest = Contest.objects.get(key=contest_key)
+    contest = Contest.objects.get(**({'pk': contest_id} if contest_id is not None else {'key': contest_key}))
     ContestMoss.objects.filter(contest=contest).delete()
 
     length = len(ContestMoss.LANG_MAPPING) * contest.problems.count()

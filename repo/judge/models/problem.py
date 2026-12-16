@@ -297,6 +297,11 @@ class Problem(models.Model):
         if 'points' in self.__dict__:
             self.__original_points = self.points
 
+    def refresh_from_db(self, using=None, fields=None):
+        super().refresh_from_db(using=using, fields=fields)
+        if 'code' in self.__dict__ and (fields is None or 'code' in fields):
+            self.__original_code = self.code
+
     @property
     def absolute_pdf_url(self):
         return get_absolute_pdf_url(self.pdf_url) if self.pdf_url else None
@@ -727,13 +732,17 @@ class Problem(models.Model):
         if self.pk and not self._state.adding:
             with transaction.atomic():
                 current = type(self).objects.select_for_update().get(pk=self.pk)
+                fields = kwargs.get('update_fields')
+                if current.code != self.__original_code:
+                    if self.code != self.__original_code and (fields is None or 'code' in fields):
+                        raise ValidationError(_('The problem code changed. Reload the page and try again.'))
+                    self.code = self.__original_code = current.code
                 if self.mirror_of_id != current.mirror_of_id:
                     from judge.utils.test_data_lock import require_editing
                     require_editing(current)
                 from judge.utils.subtask_scoring import PROTECTED_PROBLEM_FIELDS, test_data_edit
                 changed = any(name in self.__dict__ and self.__dict__[name] != getattr(current, name)
                               for name in PROTECTED_PROBLEM_FIELDS)
-                fields = kwargs.get('update_fields')
                 if fields is None:
                     fields = {f.name for f in self._meta.concrete_fields if not f.primary_key and
                               f.attname not in self.get_deferred_fields()}
@@ -759,6 +768,7 @@ class Problem(models.Model):
         from judge.utils.subtask_scoring import validate_problem_edit
         validate_problem_edit(self)
         is_clone = kwargs.pop('is_clone', False)
+        rename_directory = kwargs.pop('rename_directory', problem_data_storage.rename)
         if is_clone:
             if not self.is_manually_managed:
                 self.is_locked = False
@@ -801,7 +811,7 @@ class Problem(models.Model):
                         # On create, self.__original_code is an empty string
                         if self.__original_code:
                             try:
-                                problem_data_storage.rename(
+                                rename_directory(
                                     original_code,
                                     self.code,
                                     lock_key='problem:%s' % self.pk,
@@ -814,7 +824,7 @@ class Problem(models.Model):
                                     raise
                     else:
                         try:
-                            problem_data._update_code(original_code, self.code)
+                            problem_data._update_code(original_code, self.code, rename_directory)
                         except Exception:
                             Problem.objects.filter(pk=self.pk, code=self.code).update(code=original_code)
                             self.code = original_code

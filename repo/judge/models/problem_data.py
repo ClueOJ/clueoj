@@ -185,9 +185,9 @@ class ProblemData(models.Model):
             return False
         return problem_data_storage.exists('%s/init.yml' % self.problem.code)
 
-    def _update_code(self, original, new):
+    def _update_code(self, original, new, rename_directory):
         try:
-            problem_data_storage.rename(
+            rename_directory(
                 original,
                 new,
                 lock_key=problem_data_lock_key_for_problem(self.problem),

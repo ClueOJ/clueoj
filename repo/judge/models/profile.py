@@ -53,6 +53,7 @@ class Organization(models.Model):
                             validators=[RegexValidator(r'^[a-zA-Z]',
                                                        _('Organization slugs must begin with a letter.'))],
                             unique=True)
+    slug_changed_at = models.DateTimeField(null=True, blank=True, editable=False)
     short_name = models.CharField(max_length=20, verbose_name=_('short name'),
                                   help_text=_('Displayed beside user name during contests.'))
     about = models.TextField(verbose_name=_('organization description'))

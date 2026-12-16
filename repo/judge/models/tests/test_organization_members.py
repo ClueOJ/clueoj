@@ -8,6 +8,64 @@ from django.urls import reverse
 from judge.models.tests.util import CommonDataMixin, create_organization, create_user
 
 
+class OrganizationEditAdminsTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.owner = create_user('org-admin-limit-owner')
+        cls.superuser = create_user('org-admin-limit-staff', is_staff=True, is_superuser=True)
+        cls.org = create_organization(name='org-admin-limit', admins=(cls.owner.username,))
+        cls.candidate_ids = [create_user(f'org-admin-limit-candidate-{i}').profile.pk for i in range(6)]
+
+    def setUp(self):
+        self.client.defaults['HTTP_HOST'] = 'localhost'
+        self.client.force_login(self.owner)
+        self.web_url = reverse('edit_organization', args=[self.org.slug])
+
+    def edit(self, url, admins, **extra):
+        return self.client.post(url, {
+            'name': self.org.name,
+            'slug': self.org.slug,
+            'about': 'Organization profile',
+            'admins': admins,
+            **extra,
+        })
+
+    def test_web_adds_editor_to_admin_total_and_accepts_exactly_six(self):
+        allowed_ids = self.candidate_ids[:5]
+        response = self.edit(self.web_url, allowed_ids)
+        self.assertRedirects(response, self.org.get_absolute_url(), fetch_redirect_response=False)
+        self.assertCountEqual(self.org.admins.values_list('pk', flat=True), [self.owner.profile.pk, *allowed_ids])
+
+    def test_web_refuses_seventh_admin_and_does_not_save_other_changes(self):
+        response = self.edit(self.web_url, self.candidate_ids, name='Unsaved name', slug='unsaved-slug')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context['form'].errors.as_data()['admins'][0].code, 'too_many_admins')
+        self.org.refresh_from_db()
+        self.assertEqual(self.org.name, 'org-admin-limit')
+        self.assertEqual(self.org.slug, 'org-admin-limit')
+        self.assertIsNone(self.org.slug_changed_at)
+        self.assertCountEqual(self.org.admins.values_list('pk', flat=True), [self.owner.profile.pk])
+
+    def test_web_limit_applies_to_superuser_but_django_admin_can_save_seven(self):
+        self.client.force_login(self.superuser)
+        seven = [self.owner.profile.pk, *self.candidate_ids]
+        response = self.edit(self.web_url, seven, paid_until='2099-12-31')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context['form'].errors.as_data()['admins'][0].code, 'too_many_admins')
+
+        response = self.edit(
+            reverse('admin:judge_organization_change', args=[self.org.pk]),
+            seven, paid_until='2099-12-31', short_name=self.org.short_name, _save='Save',
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertCountEqual(self.org.admins.values_list('pk', flat=True), seven)
+
+        self.client.force_login(self.owner)
+        response = self.edit(self.web_url, self.candidate_ids[:5])
+        self.assertRedirects(response, self.org.get_absolute_url(), fetch_redirect_response=False)
+        self.assertCountEqual(self.org.admins.values_list('pk', flat=True), seven[:6])
+
+
 @override_settings(LANGUAGE_CODE='en')
 class OrganizationAddMembersTests(CommonDataMixin, TestCase):
     def setUp(self):

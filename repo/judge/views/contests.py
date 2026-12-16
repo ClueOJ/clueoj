@@ -42,9 +42,11 @@ from judge.forms import ContestAnnouncementForm, ContestCloneForm, ContestDownlo
 from judge.models import Contest, ContestAnnouncement, ContestJudgingPriority, ContestMoss, ContestParticipation, \
     ContestProblem, ContestPublicRankingLink, ContestTag, Organization, Problem, ProblemClarification, Profile, Submission
 from judge.tasks import on_new_contest, prepare_contest_data, run_moss
+from judge.tasks.contest import contest_ranking_revision
 from judge.utils.celery import redirect_to_task_status, task_status_by_id, task_status_url_by_id
 from judge.utils.cms import parse_csv_ranking
 from judge.utils.opengraph import generate_opengraph
+from judge.utils.organization_slug import OrganizationSlugError
 from judge.utils.problems import _get_result_data, user_attempted_ids, user_completed_ids
 from judge.utils.ranker import ranker
 from judge.utils.stats import get_bar_chart, get_pie_chart, get_stacked_bar_chart
@@ -971,10 +973,14 @@ class ContestRanking(ContestRankingBase):
     def is_frozen(self):
         return self.object.is_frozen and not self.can_edit
 
+    @cached_property
+    def ranking_revision(self):
+        return contest_ranking_revision(self.object.key)
+
     @property
     def cache_key(self):
         return f'contest_ranking_cache_{self.object.key}_{self.show_virtual}_{self.is_frozen}_' \
-               f'{self.request.LANGUAGE_CODE}'
+               f'{self.request.LANGUAGE_CODE}_{self.ranking_revision}'
 
     @property
     def bypass_cache_ranking(self):
@@ -1347,7 +1353,7 @@ class ContestMossView(ContestMossMixin, TitleMixin, DetailView):
 
     def post(self, request, *args, **kwargs):
         self.object = self.get_object()
-        status = run_moss.delay(self.object.key)
+        status = run_moss.delay(contest_id=self.object.pk)
         return redirect_to_task_status(
             status, message=_('Running MOSS for %s...') % (self.object.name,),
             redirect=reverse('contest_moss', args=(self.object.key,)),
@@ -1429,7 +1435,8 @@ class CreateContest(PermissionRequiredMixin, TitleMixin, CreateView):
 
     def get_context_data(self, **kwargs):
         data = super().get_context_data(**kwargs)
-        data['contest_problem_formset'] = self.get_contest_problem_formset()
+        if 'contest_problem_formset' not in data:
+            data['contest_problem_formset'] = self.get_contest_problem_formset()
         return data
 
     def save_contest_form(self, form):
@@ -1442,18 +1449,21 @@ class CreateContest(PermissionRequiredMixin, TitleMixin, CreateView):
         form = self.get_form()
         form_set = self.get_contest_problem_formset()
         if form.is_valid() and form_set.is_valid():
-            with revisions.create_revision(atomic=True):
-                self.save_contest_form(form)
-                for problem in form_set.save(commit=False):
-                    problem.contest = self.object
-                    problem.save()
+            try:
+                with revisions.create_revision(atomic=True):
+                    self.save_contest_form(form)
+                    for problem in form_set.save(commit=False):
+                        problem.contest = self.object
+                        problem.save()
 
-                revisions.set_comment(_('Created on site'))
-                revisions.set_user(self.request.user)
-            on_new_contest.delay(self.object.key)
-            return HttpResponseRedirect(self.get_success_url())
-        else:
-            return self.render_to_response(self.get_context_data(*args, **kwargs))
+                    revisions.set_comment(_('Created on site'))
+                    revisions.set_user(self.request.user)
+            except OrganizationSlugError as exc:
+                form.add_error('key', exc)
+            else:
+                on_new_contest.delay(contest_id=self.object.pk)
+                return HttpResponseRedirect(self.get_success_url())
+        return self.render_to_response(self.get_context_data(form=form, contest_problem_formset=form_set))
 
     def dispatch(self, request, *args, **kwargs):
         try:
