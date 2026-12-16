@@ -10144,8 +10144,8 @@ msgstr "Nộp bài hàng loạt"
 msgid "Import users"
 msgstr "Nhập người dùng"
 
-msgid "Changing the slug also changes problem codes and contest keys. A change is allowed once every 7 days."
-msgstr "Đổi slug cũng sẽ đổi mã bài tập và mã kỳ thi. Slug chỉ được đổi một lần mỗi 7 ngày."
+msgid "If the new slug changes a prefix, the corresponding problem codes or contest keys also change. You can change the slug once every 7 days."
+msgstr "Nếu slug mới làm đổi tiền tố, mã bài tập hoặc mã kỳ thi tương ứng cũng sẽ đổi. Bạn có thể đổi slug một lần mỗi 7 ngày."
 
 msgid "An organization can have at most %(limit)d administrators."
 msgstr "Mỗi tổ chức chỉ được có tối đa %(limit)d quản trị viên."
@@ -10159,14 +10159,8 @@ msgstr "Slug của tổ chức vừa thay đổi. Hãy tải lại trang và th�
 msgid "This organization slug is already in use."
 msgstr "Slug này đã được một tổ chức sử dụng."
 
-msgid "Choose a slug that gives the organization a different problem code prefix."
-msgstr "Hãy chọn slug tạo ra tiền tố mã bài khác cho tổ chức."
-
 msgid "You need permission to edit every shared problem before changing the slug."
 msgstr "Bạn cần quyền sửa tất cả bài dùng chung để đổi slug."
-
-msgid "Choose a slug that gives the organization a different contest key prefix."
-msgstr "Hãy chọn slug tạo ra tiền tố mã kỳ thi khác cho tổ chức."
 
 msgid "You need permission to edit every shared contest before changing the slug."
 msgstr "Bạn cần quyền sửa tất cả kỳ thi dùng chung để đổi slug."

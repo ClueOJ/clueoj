@@ -25,7 +25,8 @@ from django_ace import AceWidget
 from judge.models import BlogPost, Contest, ContestAnnouncement, ContestProblem, Language, LanguageLimit, \
     ExamCategory, ExamHostLocation, ExamProvince, ExamTag, Organization, Problem, Profile, Solution, Submission, \
     WebAuthnCredential
-from judge.utils.organization import get_organization_code_prefix, has_organization_code_prefix
+from judge.utils.organization import get_organization_code_prefix, get_organization_problem_code_prefix, \
+    has_organization_code_prefix
 from judge.utils.organization_slug import format_slug_change_time, slug_change_available_at
 from judge.widgets import HeavyPreviewPageDownWidget, HeavySelect2MultipleWidget, HeavySelect2Widget, MartorWidget, \
     Select2MultipleWidget, Select2Widget
@@ -219,11 +220,11 @@ class ProblemEditForm(ModelForm):
 
     def clean_code(self, **kwargs):
         code = self.cleaned_data['code']
-        if (self.org_pk is None):
+        if self.org_pk is None or (self.instance.pk and code == self.instance.code):
             return code
         org = Organization.objects.get(pk=self.org_pk)
-        prefix = get_organization_code_prefix(org.slug)
-        if not has_organization_code_prefix(code, org.slug):
+        prefix = get_organization_problem_code_prefix(org.slug)
+        if not code.startswith(prefix):
             raise forms.ValidationError(_('Problem id code must starts with `%s`') % (prefix, ),
                                         'problem_id_invalid_prefix')
         return code
@@ -530,7 +531,8 @@ class OrganizationEditForm(OrganizationForm):
             }
         else:
             self.fields['slug'].help_text = _(
-                'Changing the slug also changes problem codes and contest keys. A change is allowed once every 7 days.',
+                'If the new slug changes a prefix, the corresponding problem codes or contest keys also change. '
+                'You can change the slug once every 7 days.',
             )
 
     def clean_admins(self):
@@ -821,8 +823,8 @@ class ProblemImportPolygonForm(Form):
             return code
 
         org = Organization.objects.get(pk=self.org_pk)
-        prefix = get_organization_code_prefix(org.slug)
-        if not has_organization_code_prefix(code, org.slug):
+        prefix = get_organization_problem_code_prefix(org.slug)
+        if not code.startswith(prefix):
             raise forms.ValidationError(
                 _('Problem id code must starts with `%s`') % (prefix,),
                 'problem_id_invalid_prefix',
