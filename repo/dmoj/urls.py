@@ -393,6 +393,7 @@ urlpatterns = [
         path('problems/<str:code>', authoring.get_draft, name='authoring_get_draft'),
         path('problems/<str:code>/metadata', authoring.update_draft, name='authoring_update_draft'),
         path('problems/<str:code>/tests', authoring.upload_tests, name='authoring_apply_tests'),
+        path('problems/<str:code>/tests/checker', authoring.edit_test_checker, name='authoring_edit_test_checker'),
         path('problems/<str:code>/tests/unlock', authoring.unlock_draft_tests, name='authoring_unlock_tests'),
         path('problems/<str:code>/sources', authoring.add_sources, name='authoring_add_sources'),
         path('problems/<str:code>/invocations', authoring.run, name='authoring_run_invocation'),

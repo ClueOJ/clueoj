@@ -3,6 +3,7 @@
 import json
 import os
 import re
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any, Literal
 from uuid import UUID
@@ -11,7 +12,7 @@ import httpx2
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, StrictBool
 
 mcp = MCPServer('ClueOJ Authoring')
 read_only = ToolAnnotations(read_only_hint=True)
@@ -103,7 +104,7 @@ def create_problem_draft(code: str, name: str, description: str, time_limit: flo
 
 @mcp.tool(annotations=read_only, structured_output=True)
 def get_problem_draft(code: str) -> dict[str, Any]:
-    """Read a problem's name, statement, statement visibility and stored PDF URL.
+    """Read a problem's name, statement and stored PDF URL.
 
     Supports public and private problems with is_organization_private=false, including mirrors.
     The response includes classification and points. Only non-mirrors include test_data and sources.
@@ -114,28 +115,69 @@ def get_problem_draft(code: str) -> dict[str, Any]:
 @mcp.tool(annotations=ToolAnnotations(idempotent_hint=True), structured_output=True)
 def update_problem_draft(code: str, group_id: int | None = None, type_ids: list[int] | None = None,
                          points: float | None = None, name: str | None = None,
-                         description: str | None = None) -> dict[str, Any]:
-    """Update an existing problem's name, Markdown statement, classification or points.
+                         description: str | None = None, pdf_url: str | None = None) -> dict[str, Any]:
+    """Update a problem's name, Markdown statement, PDF URL, classification or points.
 
     Supports public and private problems with is_organization_private=false, including mirrors.
-    Omit fields to keep their values. An empty description clears the statement text. [] clears types.
+    Omit fields to keep their values. Use an empty string to clear description or pdf_url. [] clears types.
+    pdf_url accepts an HTTP(S) URL or a path on ClueOJ.
     """
     updates = {'group_id': group_id, 'type_ids': type_ids, 'points': points, 'name': name,
-               'description': description}
+               'description': description, 'pdf_url': pdf_url}
     data = {key: value for key, value in updates.items() if value is not None}
     return call_api('PATCH', problem_path(code) + '/metadata', json=data)
 
 
-@mcp.tool(structured_output=True)
-def apply_test_data(code: str, zip_path: str, groups: list[TestGroup]) -> dict[str, Any]:
-    """Apply ordered test groups using a ZIP on the computer running this local MCP server."""
-    path = Path(zip_path).expanduser()
+def open_upload(stack, path, argument):
+    path = Path(path).expanduser()
     if not path.is_file():
-        raise ToolError('zip_path must point to a local ZIP file.')
+        raise ToolError(f'{argument} must point to a local file.')
+    return path.name, stack.enter_context(path.open('rb'))
+
+
+def checker_options(checker, checker_type, treat_checker_points_as_percentage):
+    options = {'checker': checker, 'checker_type': checker_type,
+               'treat_checker_points_as_percentage': treat_checker_points_as_percentage}
+    return {key: value for key, value in options.items() if value is not None}
+
+
+@mcp.tool(structured_output=True)
+def apply_test_data(code: str, zip_path: str, groups: list[TestGroup], checker: str | None = None,
+                    checker_type: str | None = None, treat_checker_points_as_percentage: StrictBool | None = None,
+                    custom_checker_path: str | None = None) -> dict[str, Any]:
+    """Apply ordered test groups from a local ZIP, optionally setting the checker.
+
+    For a custom checker, use checker=bridged and pass the local .cpp, .pas or .java file if needed.
+    checker_type selects the custom checker protocol. Only testlib uses the percentage flag.
+    """
     endpoint = problem_path(code) + '/tests'
-    with path.open('rb') as archive:
-        return call_api('POST', endpoint, files={'test_archive': (path.name, archive, 'application/zip')},
-                        data={'groups': json.dumps([group.model_dump(exclude_none=True) for group in groups])})
+    options = checker_options(checker, checker_type, treat_checker_points_as_percentage)
+    data = {'groups': json.dumps([group.model_dump(exclude_none=True) for group in groups])}
+    if options:
+        data['checker_settings'] = json.dumps(options)
+    with ExitStack() as stack:
+        files = {'test_archive': open_upload(stack, zip_path, 'zip_path')}
+        if custom_checker_path is not None:
+            files['custom_checker'] = open_upload(stack, custom_checker_path, 'custom_checker_path')
+        return call_api('POST', endpoint, files=files, data=data)
+
+
+@mcp.tool(structured_output=True)
+def update_test_checker(code: str, checker: str | None = None, checker_type: str | None = None,
+                        treat_checker_points_as_percentage: StrictBool | None = None,
+                        custom_checker_path: str | None = None) -> dict[str, Any]:
+    """Apply checker changes to existing tests. Unlock them first. Their ZIP and cases are reused.
+
+    checker selects a built-in checker or bridged. checker_type selects the custom checker protocol.
+    Only testlib uses treat_checker_points_as_percentage. Omit custom_checker_path to reuse the file.
+    """
+    endpoint = problem_path(code) + '/tests/checker'
+    options = checker_options(checker, checker_type, treat_checker_points_as_percentage)
+    if custom_checker_path is None:
+        return call_api('POST', endpoint, json=options)
+    with ExitStack() as stack:
+        upload = open_upload(stack, custom_checker_path, 'custom_checker_path')
+        return call_api('POST', endpoint, files={'custom_checker': upload}, data={'checker_settings': json.dumps(options)})
 
 
 @mcp.tool(annotations=ToolAnnotations(destructive_hint=True), structured_output=True)

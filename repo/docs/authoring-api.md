@@ -57,8 +57,9 @@ python -m venv .venv-authoring
 | `upload_image` | `POST images` | Dùng `image_path` trên máy chạy MCP. HTTP nhận một file multipart `image`. Trả `url` nội bộ. Cần quyền `upload_image`. |
 | `create_problem_draft` | `POST problems` | JSON có `code`, `name`, `description` (Markdown). Tùy chọn `time_limit` theo giây, `memory_limit` theo KiB, `points`, `partial`, `languages`, `group_id` và `type_ids`. |
 | `get_problem_draft` | `GET problems/{code}` | `name`, `description`, `pdf_url`, `group_id`, `type_ids`, `points`. Bài thường có thêm `test_data` và `sources`. Cần quyền `read_draft`. |
-| `update_problem_draft` | `PATCH problems/{code}/metadata` | JSON có ít nhất một trong `name`, `description`, `group_id`, `type_ids` và `points`. Cần quyền `update_draft`. |
-| `apply_test_data` | `POST problems/{code}/tests` | MCP nhận `zip_path` trên máy chạy MCP. HTTP nhận multipart gồm file `test_archive` và chuỗi JSON `groups`. |
+| `update_problem_draft` | `PATCH problems/{code}/metadata` | JSON có ít nhất một trong `name`, `description`, `pdf_url`, `group_id`, `type_ids` và `points`. Cần quyền `update_draft`. |
+| `apply_test_data` | `POST problems/{code}/tests` | Multipart có `test_archive`, chuỗi JSON `groups` và tùy chọn `checker_settings`, `custom_checker`. |
+| `update_test_checker` | `POST problems/{code}/tests/checker` | Quyền `apply_tests`. Gửi các trường checker dưới dạng JSON hoặc multipart với `custom_checker` và `checker_settings` khi tải file. |
 | `configure_invocation_sources` | `POST problems/{code}/sources` | JSON có mảng `sources`. Mỗi phần tử gồm `filename`, `source`, `language`, `overall` và tùy chọn `subtasks`. |
 | `run_invocation` | `POST problems/{code}/invocations` | JSON có `source_ids` và UUID `request_key`. Gửi lại cùng khóa cho cùng lượt chạy để nhận lại ID cũ. Lượt chạy chủ động mới dùng UUID mới. |
 | `get_invocation_report` | `GET problems/{code}/invocations/{id}` | Trạng thái, đối chiếu kỳ vọng toàn bài và từng nhóm, lỗi biên dịch hoặc dispatch. Dùng `offset` và `limit` (tối đa 200) để lấy thêm dòng chi tiết. |
@@ -76,12 +77,18 @@ cho cả bài công khai lẫn bài nháp đủ phạm vi.
 
 Với bài mirror có `is_organization_private=false`, hai tool đọc và sửa metadata
 của chính bài mirror. `get_problem_draft` trả metadata và `pdf_url`. Các trường
-`test_data` và `sources` được bỏ khỏi kết quả. Nạp hoặc mở khóa test, tải source,
+`test_data` và `sources` được bỏ khỏi kết quả. Nạp hoặc mở khóa test, sửa checker, tải source,
 chạy invocation và đọc báo cáo qua MCP đều trả `404` cho bài mirror.
 
-`get_problem_draft` trả `pdf_url` cho token có quyền `read_draft`. Trường này chỉ
-đọc và chứa nguyên giá trị đã lưu. Giá trị `""` nghĩa là bài chưa có PDF. Với
-đường dẫn tương đối, dùng URL gốc của OJ để lấy URL đầy đủ.
+Dùng `update_problem_draft` với quyền `update_draft` để đặt `pdf_url` thành URL
+HTTP(S) hoặc đường dẫn nội bộ. Gửi `""` để xoá liên kết. `get_problem_draft` trả
+nguyên giá trị đã lưu. Với đường dẫn tương đối, dùng URL gốc của OJ để lấy URL đầy đủ.
+
+`apply_test_data` nhận `checker`, `checker_type`, `treat_checker_points_as_percentage`
+và tùy chọn `custom_checker_path`. Dùng `checker=bridged` để chọn checker tùy chỉnh
+và chỉ đặt cờ phần trăm với `checker_type=testlib`. Với bộ test đã có, gọi
+`unlock_tests` rồi `update_test_checker` để giữ nguyên ZIP và các case. Giá trị
+checker sau khi Apply có trong `test_data` của `get_problem_draft`.
 
 Để chèn ảnh, gọi `upload_image` với `image_path` của một file PNG, JPEG hoặc
 GIF tối đa 10 MiB. OJ lưu ảnh bằng kho Martor hiện có và trả đường dẫn như

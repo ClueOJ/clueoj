@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 from zipfile import ZipFile
 
+import yaml
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import CommandError, call_command
 from django.core.signing import dumps
@@ -62,7 +63,7 @@ class AuthoringAPITests(TestCase):
         return self.client.patch(reverse('authoring_update_draft', args=[self.code]), payload,
                                  content_type='application/json')
 
-    def upload_tests(self, *, first_weight=1, extra_path=None):
+    def upload_tests(self, *, first_weight=1, extra_path=None, **extra):
         buffer = io.BytesIO()
         with ZipFile(buffer, 'w') as archive:
             for name in ('first', 'second'):
@@ -78,7 +79,7 @@ class AuthoringAPITests(TestCase):
         ]
         with patch('judge.utils.test_data_lock.abort_test_submissions'):
             return self.client.post(reverse('authoring_apply_tests', args=[self.code]),
-                                    {'test_archive': archive, 'groups': json.dumps(groups)})
+                                    {'test_archive': archive, 'groups': json.dumps(groups), **extra})
 
     def test_scoped_token_ignores_session_and_rechecks_permissions(self):
         url = reverse('authoring_create_draft')
@@ -232,7 +233,8 @@ class AuthoringAPITests(TestCase):
         self.token.scopes = [MCPAction.READ_DRAFT, MCPAction.UPDATE_DRAFT]
         self.token.save(update_fields=['scopes'])
         url = reverse('authoring_get_draft', args=[self.code])
-        updates = {'name': 'Tổng hai số', 'description': '    a + b\n\nIn tổng của hai số.'}
+        updates = {'name': 'Tổng hai số', 'description': '    a + b\n\nIn tổng của hai số.',
+                   'pdf_url': '/pdf/baitoan.pdf'}
         response = self.patch_metadata(updates)
         self.assertEqual(response.status_code, 200, response.content)
         for result in (response.json(), self.client.get(url).json()):
@@ -241,12 +243,18 @@ class AuthoringAPITests(TestCase):
         problem.refresh_from_db()
         self.assertEqual(problem.name, updates['name'])
         self.assertEqual(problem.description, updates['description'])
+        self.assertEqual(problem.pdf_url, updates['pdf_url'])
         self.assertFalse(problem.is_public)
         self.assertFalse(problem.is_organization_private)
         self.assertFalse(problem.organizations.exists())
-        cleared = self.patch_metadata({'description': ''})
+        external = self.patch_metadata({'pdf_url': 'https://example.org/statement.pdf'})
+        self.assertEqual(external.status_code, 200, external.content)
+        self.assertEqual(external.json()['pdf_url'], 'https://example.org/statement.pdf')
+        self.assertEqual(external.json()['description'], updates['description'])
+        cleared = self.patch_metadata({'description': '', 'pdf_url': ''})
         self.assertEqual(cleared.status_code, 200, cleared.content)
         self.assertEqual(cleared.json()['description'], '')
+        self.assertEqual(cleared.json()['pdf_url'], '')
 
     def test_read_draft_returns_stored_pdf_url(self):
         problem = self.create()
@@ -267,8 +275,8 @@ class AuthoringAPITests(TestCase):
     def test_invalid_statement_metadata_is_rejected_atomically(self):
         problem = self.create()
         for invalid in ({'name': ' '}, {'name': 'x' * 101}, {'description': 'bad\0text'}, {'description': None},
-                        {'show_statement': False},
-                        {'pdf_url': '/pdf/changed.pdf'}, {'is_organization_private': False}):
+                        {'show_statement': False}, {'pdf_url': 'javascript:alert(1)'}, {'pdf_url': '//example.org/pdf'},
+                        {'pdf_url': '/pdf/' + 'a' * 200}, {'is_organization_private': False}):
             with self.subTest(invalid=invalid):
                 response = self.patch_metadata({'name': 'Changed', 'points': 20, **invalid})
                 self.assertEqual(response.status_code, 400, response.content)
@@ -280,7 +288,7 @@ class AuthoringAPITests(TestCase):
 
     def test_metadata_tools_require_their_own_scopes_and_reject_organization_private_problems(self):
         problem = self.create()
-        changes = {'points': 50, 'name': 'Changed', 'description': 'New statement'}
+        changes = {'points': 50, 'name': 'Changed', 'description': 'New statement', 'pdf_url': '/pdf/new.pdf'}
         self.token.scopes = [MCPAction.CREATE_DRAFT, MCPAction.READ_DRAFT]
         self.token.save(update_fields=['scopes'])
         self.assertEqual(self.client.get(reverse('authoring_list_taxonomy')).status_code, 403)
@@ -292,6 +300,7 @@ class AuthoringAPITests(TestCase):
         problem.refresh_from_db()
         self.assertEqual(problem.points, 10)
         self.assertEqual(problem.name, self.draft['name'])
+        self.assertEqual(problem.pdf_url, '')
 
     def test_read_and_update_public_problem_with_organization_link(self):
         problem = self.create()
@@ -302,7 +311,7 @@ class AuthoringAPITests(TestCase):
         self.token.save(update_fields=['scopes'])
         url = reverse('authoring_get_draft', args=[self.code])
         self.assertEqual(self.client.get(url).status_code, 200)
-        updates = {'name': 'Public problem', 'description': 'New body', 'points': 20}
+        updates = {'name': 'Public problem', 'description': 'New body', 'points': 20, 'pdf_url': '/pdf/public.pdf'}
         response = self.patch_metadata(updates)
         self.assertEqual(response.status_code, 200, response.content)
         readback = self.client.get(url).json()
@@ -330,7 +339,7 @@ class AuthoringAPITests(TestCase):
 
         group = create_problem_group('mirror-metadata')
         problem_type = create_problem_type('mirror-graph')
-        updates = {'name': 'Updated mirror', 'description': 'Updated statement',
+        updates = {'name': 'Updated mirror', 'description': 'Updated statement', 'pdf_url': '/pdf/new-mirror.pdf',
                    'group_id': group.pk, 'type_ids': [problem_type.pk], 'points': 25}
         with patch.object(Problem, '_rescore', autospec=True) as rescore:
             response = self.patch_metadata(updates)
@@ -344,6 +353,7 @@ class AuthoringAPITests(TestCase):
         self.assertTrue(mirror.is_public)
         root.refresh_from_db()
         self.assertEqual(root.description, 'Root statement')
+        self.assertEqual(root.pdf_url, '/pdf/root.pdf')
         self.assertEqual(root.points, 1)
 
         Problem.objects.filter(pk=mirror.pk).update(is_organization_private=True)
@@ -357,6 +367,7 @@ class AuthoringAPITests(TestCase):
                                                       username=self.actor.username)
         routes = [
             ('authoring_apply_tests', 'post', [mirror.code]),
+            ('authoring_edit_test_checker', 'post', [mirror.code]),
             ('authoring_unlock_tests', 'post', [mirror.code]),
             ('authoring_add_sources', 'post', [mirror.code]),
             ('authoring_run_invocation', 'post', [mirror.code]),
@@ -403,6 +414,7 @@ class AuthoringAPITests(TestCase):
             ('authoring_get_draft', 'get', [self.code]),
             ('authoring_update_draft', 'patch', [self.code]),
             ('authoring_apply_tests', 'post', [self.code]),
+            ('authoring_edit_test_checker', 'post', [self.code]),
             ('authoring_unlock_tests', 'post', [self.code]),
             ('authoring_add_sources', 'post', [self.code]),
             ('authoring_run_invocation', 'post', [self.code]),
@@ -421,6 +433,45 @@ class AuthoringAPITests(TestCase):
         self.assertFalse(ProblemData.objects.filter(problem=problem).exists())
         self.assertFalse(problem.cases.exists())
         self.assertFalse(self.folder.exists())
+
+    def test_apply_and_update_checker_without_replacing_tests(self):
+        problem = self.create()
+        # Compiling the problem writes init.yml; checker execution belongs to the judge.
+        response = self.upload_tests(checker_settings=json.dumps({'checker': 'bridged', 'checker_type': 'testlib',
+                                                                'treat_checker_points_as_percentage': False}),
+                                     custom_checker=SimpleUploadedFile('check.cpp', b'int main() { return 0; }'))
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertIs(response.json()['treat_checker_points_as_percentage'], False)
+        before = response.json()
+        data = ProblemData.objects.get(problem=problem)
+        archive = Path(data.zipfile.path).read_bytes()
+        cases = list(problem.cases.values_list('pk', flat=True))
+        endpoint = 'authoring_edit_test_checker'
+        args = [self.code]
+        change = {'treat_checker_points_as_percentage': True}
+        read_only_token = issue_token(MCPToken(name='Read only', owner=self.actor, scopes=[MCPAction.READ_DRAFT]))
+        denied = self.client.post(reverse(endpoint, args=args), change, content_type='application/json',
+                                  HTTP_X_CLUEOJ_AUTHORING_TOKEN=read_only_token)
+        self.assertEqual(denied.status_code, 403)
+        self.assertEqual(self.post_json(endpoint, change, args).status_code, 409)
+        with patch('judge.utils.test_data_lock.abort_test_submissions'):
+            self.client.post(reverse('authoring_unlock_tests', args=args))
+            invalid = self.post_json(endpoint, {'checker_type': 'cms', **change}, args)
+            self.assertEqual(invalid.status_code, 400, invalid.content)
+            data.refresh_from_db()
+            self.assertIs(json.loads(data.checker_args)['treat_checker_points_as_percentage'], False)
+            changed = self.post_json(endpoint, change, args)
+        self.assertEqual(changed.status_code, 200, changed.content)
+        self.assertIs(changed.json()['treat_checker_points_as_percentage'], True)
+        self.assertEqual(changed.json()['checker_type'], 'testlib')
+        self.assertTrue(changed.json()['locked'])
+        self.assertEqual(changed.json()['groups'], before['groups'])
+        self.assertNotEqual(changed.json()['manifest_sha256'], before['manifest_sha256'])
+        self.assertEqual(Path(data.zipfile.path).read_bytes(), archive)
+        self.assertEqual(list(problem.cases.values_list('pk', flat=True)), cases)
+        config = yaml.safe_load((self.folder / 'init.yml').read_text())
+        self.assertEqual(config['checker']['args'], {'files': 'check.cpp', 'lang': 'CPP17', 'type': 'testlib',
+                                                     'treat_checker_points_as_percentage': True})
 
     def test_apply_run_and_read_report_through_api(self):
         problem = self.create()

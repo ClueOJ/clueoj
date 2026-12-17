@@ -1,6 +1,8 @@
 """Authoring operations for ClueOJ problems."""
 
+import json
 from pathlib import PurePosixPath
+from urllib.parse import urlsplit
 from zipfile import ZipFile
 
 import reversion
@@ -13,12 +15,16 @@ from django.http import Http404
 from django.utils import timezone
 
 from judge.models import Language, Problem, ProblemData, ProblemGroup, ProblemTestCase, ProblemType, Profile
+from judge.models.problem_data import CUSTOM_CHECKERS
 from judge.utils.invocations import upload_sources
 from judge.utils.problem_data import ProblemDataCompiler
 from judge.utils.problem_data_apply import archived_test_data_usage, edit_problem_data, finish_problem_data_apply
 from judge.utils.test_data_lock import locked_problem
+from judge.utils.url import URL_VALIDATOR
 
 CASE_ROW_LIMIT = 9999
+CHECKER_FIELDS = ('checker', 'checker_type', 'treat_checker_points_as_percentage')
+CHECKER_LANGUAGES = {'.cpp': 'CPP17', '.pas': 'PAS', '.java': 'JAVA8'}
 
 
 class AuthoringConflict(ValidationError):
@@ -142,7 +148,7 @@ def create_problem_draft(user, data):
 
 
 def update_problem_draft(user, problem, data):
-    check_fields(data, optional=('group_id', 'type_ids', 'points', 'name', 'description'))
+    check_fields(data, optional=('group_id', 'type_ids', 'points', 'name', 'description', 'pdf_url'))
     if not data:
         raise ValidationError('Provide at least one field to update.')
     with locked_problem(problem.pk) as current, reversion.create_revision(atomic=False):
@@ -163,6 +169,17 @@ def update_problem_draft(user, problem, data):
         if 'description' in data:
             description = text_field(data['description'], 'description', 1000000, allow_blank=True)
             updates['description'] = Problem._meta.get_field('description').clean(description, current)
+        if 'pdf_url' in data:
+            field = Problem._meta.get_field('pdf_url')
+            value = text_field(data['pdf_url'], 'pdf_url', field.max_length, allow_blank=True).strip()
+            if '\\' in value or any(char.isspace() or ord(char) < 32 or ord(char) == 127 for char in value):
+                raise ValidationError('pdf_url must be an HTTP(S) URL or a local path.')
+            parts = urlsplit(value)
+            if parts.scheme:
+                URL_VALIDATOR(value)
+            elif value.startswith('//'):
+                raise ValidationError('pdf_url must be an HTTP(S) URL or a local path.')
+            updates['pdf_url'] = value
         changes = {field: value for field, value in updates.items() if getattr(current, field) != value}
         if changes:
             for field, value in changes.items():
@@ -227,17 +244,95 @@ def case_rows_for_groups(groups, files):
     return rows
 
 
-def apply_test_data(problem, upload, groups):
+def editable_test_data(problem):
+    if archived_test_data_usage(problem) is not None:
+        raise AuthoringConflict('Restore the archived tests from R2 before applying changes.')
+    data = ProblemData.objects.filter(problem=problem).first() or ProblemData(problem=problem)
+    if data.archive_source_problem_id not in (None, problem.pk):
+        raise AuthoringConflict('This problem uses an archive owned by another problem.')
+    return data
+
+
+def configure_checker(data, options, upload):
+    check_fields(options, optional=CHECKER_FIELDS)
+    if not options and upload is None:
+        return
+    checker = options.get('checker', 'bridged' if upload is not None else data.checker)
+    field = ProblemData._meta.get_field('checker')
+    checker = field.clean(checker, data)
+    percentage_key = 'treat_checker_points_as_percentage'
+    if checker != 'bridged':
+        if upload is not None or 'checker_type' in options or percentage_key in options:
+            raise ValidationError('Custom checker settings require checker=bridged.')
+        if data.checker != checker:
+            data.checker_args = ''
+        data.checker = checker
+        return
+
+    args = json.loads(data.checker_args or '{}') if data.checker == 'bridged' else {}
+    if not isinstance(args, dict):
+        raise ValidationError('Checker arguments must be a JSON object.')
+    checker_type = forms.ChoiceField(choices=CUSTOM_CHECKERS).clean(options.get('checker_type', args.get('type', 'default')))
+    if percentage_key in options:
+        percentage = options[percentage_key]
+        if type(percentage) is not bool or checker_type != 'testlib':
+            raise ValidationError('treat_checker_points_as_percentage requires a boolean and a Testlib checker.')
+        args[percentage_key] = percentage
+    if checker_type != 'testlib':
+        args.pop(percentage_key, None)
+
+    if upload is not None:
+        field = ProblemData._meta.get_field('custom_checker')
+        suffix = PurePosixPath(upload.name).suffix
+        field.run_validators(upload)
+        if suffix not in CHECKER_LANGUAGES:
+            raise ValidationError('Custom checker filenames must end in .cpp, .pas or .java.')
+        target = field.generate_filename(data, upload.name)
+        other_files = (data.generator.name, data.custom_grader.name, data.custom_header.name)
+        if target in other_files or (target != data.custom_checker.name and field.storage.exists(target)):
+            raise ValidationError('A test data file already uses this checker filename.')
+        data.custom_checker.save(upload.name, upload, save=False)
+        args.update(files=PurePosixPath(data.custom_checker.name).name, lang=CHECKER_LANGUAGES[suffix])
+    elif not data.custom_checker or not data.custom_checker.storage.exists(data.custom_checker.name):
+        raise ValidationError('Upload a custom checker file before selecting a custom checker.')
+    else:
+        path = PurePosixPath(data.custom_checker.name)
+        if path.suffix not in CHECKER_LANGUAGES:
+            raise ValidationError('Custom checker filenames must end in .cpp, .pas or .java.')
+        args.setdefault('files', path.name)
+        args.setdefault('lang', CHECKER_LANGUAGES[path.suffix])
+    args['type'] = checker_type
+    data.checker = checker
+    data.checker_args = json.dumps(args)
+
+
+def update_test_checker(problem, options, custom_checker=None):
+    if problem.is_locked:
+        raise AuthoringConflict('Unlock the tests before changing the checker.')
+    if not options and custom_checker is None:
+        raise ValidationError('Provide at least one checker setting or a custom checker file.')
+    with edit_problem_data(problem, writes_files=True, check_problem=check_authoring_problem) as current:
+        data = editable_test_data(current)
+        cases = current.cases.order_by('order')
+        if not data.pk or not cases.exists():
+            raise AuthoringConflict('Apply test data before updating its checker separately.')
+        files = []
+        if data.zipfile:
+            with data.zipfile.open('rb') as upload, ZipFile(upload) as archive:
+                files = archive.namelist()
+        configure_checker(data, options, custom_checker)
+        ProblemDataCompiler.generate(current, data, cases, files)
+        finish_problem_data_apply(current)
+
+
+def apply_test_data(problem, upload, groups, checker_settings, custom_checker=None):
     if problem.is_locked:
         raise AuthoringConflict('Unlock the tests before replacing them.')
     files = archive_members(upload)
     rows = case_rows_for_groups(groups, files)
     with edit_problem_data(problem, writes_files=True, check_problem=check_authoring_problem) as current:
-        if archived_test_data_usage(current) is not None:
-            raise AuthoringConflict('Restore the archived tests from R2 before replacing them.')
-        data = ProblemData.objects.filter(problem=current).first() or ProblemData(problem=current)
-        if data.archive_source_problem_id not in (None, current.pk):
-            raise AuthoringConflict('This problem uses an archive owned by another problem.')
+        data = editable_test_data(current)
+        configure_checker(data, checker_settings, custom_checker)
         upload.name = 'authoring-tests.zip'
         data.zipfile = upload
         data.archive_source_problem = current
