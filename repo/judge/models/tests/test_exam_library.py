@@ -194,6 +194,8 @@ class ExamLibraryTests(TestCase):
             'welcome_title': '👋 Chào mừng <ClueOJ>',
             'welcome_body': '**Welcome!** [Exam library](/exams-list/)\n\n<em>Raw HTML</em>',
             'exam_contribution_url': 'https://forms.gle/updated-form',
+            'problem_pins-TOTAL_FORMS': 0,
+            'problem_pins-INITIAL_FORMS': 0,
         }
         preview = self.client.post(reverse('default_preview'), {'content': form_data['welcome_body']})
         self.assertContains(preview, '<strong>Welcome!</strong>')
@@ -228,6 +230,8 @@ class ExamLibraryTests(TestCase):
             'welcome_title': settings.welcome_title,
             'welcome_body': settings.welcome_body,
             'exam_contribution_url': settings.exam_contribution_url,
+            'problem_pins-TOTAL_FORMS': 0,
+            'problem_pins-INITIAL_FORMS': 0,
             '_save': 'Save',
         }
         self.assertEqual(self.client.post(change_page, form_data).status_code, 302)

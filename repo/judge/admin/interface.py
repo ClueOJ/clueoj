@@ -1,18 +1,101 @@
 from django.contrib import admin
 from django.contrib.auth.models import User
 from django.contrib.flatpages.admin import FlatPageAdmin as OldFlatPageAdmin, FlatpageForm as OldFlatpageForm
-from django.core.exceptions import PermissionDenied
-from django.forms import ModelForm
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.db.models import Q
+from django.forms import BaseInlineFormSet, ModelChoiceField, ModelForm
 from django.shortcuts import redirect
-from django.urls import NoReverseMatch, reverse, reverse_lazy
+from django.urls import NoReverseMatch, path, reverse, reverse_lazy
 from django.utils.html import format_html
 from django.utils.translation import gettext_lazy as _
 from mptt.admin import DraggableMPTTAdmin
 from reversion.admin import VersionAdmin
 
 from judge.dblock import LockModel
-from judge.models import NavigationBar, SiteContentSettings
+from judge.models import NavigationBar, PinnedProblem, Problem, SiteContentSettings
+from judge.views.select2 import Select2View
 from judge.widgets import AdminHeavySelect2MultipleWidget, AdminHeavySelect2Widget, AdminMartorWidget
+
+
+def pinned_problem_label(problem):
+    return f'{problem.code} - {problem.name}'
+
+
+class PinnedProblemChoiceField(ModelChoiceField):
+    def label_from_instance(self, problem):
+        label = pinned_problem_label(problem)
+        if not problem.is_public or problem.is_organization_private:
+            return f'{label} ({_("Unavailable for pinning")})'
+        return label
+
+
+class PinnedProblemSelect2View(Select2View):
+    get_name = staticmethod(pinned_problem_label)
+
+    def get_queryset(self):
+        return Problem.get_public_problems().filter(Q(code__icontains=self.term) | Q(name__icontains=self.term)) \
+                      .only('code', 'name').order_by('code')
+
+
+class PinnedProblemForm(ModelForm):
+    problem = PinnedProblemChoiceField(
+        queryset=Problem.get_public_problems().only('code', 'name', 'is_public', 'is_organization_private'),
+        label=_('Problem'),
+        help_text=_('Search by problem code or name.'),
+        widget=AdminHeavySelect2Widget(
+            data_view='admin:judge_sitecontentsettings_pinned_problem_select2',
+            attrs={'style': 'width: 100%'},
+        ),
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self.instance.pk:
+            field = self.fields['problem']
+            field.queryset = field.queryset | Problem.objects.filter(pk=self.instance.problem_id)
+
+    def _get_validation_exclusions(self):
+        # Check uniqueness across the submitted rows so existing positions can be exchanged.
+        return [*super()._get_validation_exclusions(), 'site_content_settings']
+
+
+class PinnedProblemFormSet(BaseInlineFormSet):
+    def clean(self):
+        super().clean()
+        if any(self.errors):
+            return
+        if {form.instance.pk for form in self.initial_forms} != {pin.pk for pin in self.get_queryset()}:
+            raise ValidationError(_('The pinned problems changed. Reload the page and try again.'))
+
+        positions = set()
+        problem_ids = set()
+        for form in self.forms:
+            if not form.cleaned_data or self._should_delete_form(form):
+                continue
+            position = form.cleaned_data['position']
+            problem_id = form.cleaned_data['problem'].pk
+            if position in positions:
+                form.add_error('position', _('Each pinned problem needs a different order number.'))
+            if problem_id in problem_ids:
+                form.add_error('problem', _('This problem is already pinned.'))
+            positions.add(position)
+            problem_ids.add(problem_id)
+
+
+class PinnedProblemInline(admin.TabularInline):
+    model = PinnedProblem
+    form = PinnedProblemForm
+    formset = PinnedProblemFormSet
+    fields = ('problem', 'position')
+    extra = 0
+    max_num = PinnedProblem.MAX_COUNT
+
+    def get_formset(self, request, obj=None, **kwargs):
+        kwargs.setdefault('validate_max', True)
+        return super().get_formset(request, obj, **kwargs)
+
+    class Media:
+        js = ('admin/js/pinned-problems.js',)
 
 
 class SiteContentSettingsForm(ModelForm):
@@ -25,10 +108,34 @@ class SiteContentSettingsForm(ModelForm):
 @admin.register(SiteContentSettings)
 class SiteContentSettingsAdmin(admin.ModelAdmin):
     form = SiteContentSettingsForm
+    inlines = (PinnedProblemInline,)
     fieldsets = (
         (_('Homepage welcome box'), {'fields': ('welcome_enabled', 'welcome_title', 'welcome_body')}),
         (_('Links'), {'fields': ('exam_contribution_url',)}),
     )
+
+    def get_queryset(self, request):
+        queryset = super().get_queryset(request)
+        if request.method == 'POST':
+            queryset = queryset.select_for_update()
+        return queryset
+
+    def save_formset(self, request, form, formset, change):
+        pins = formset.save(commit=False)
+        replaced_ids = [pin.pk for pin, _ in formset.changed_objects]
+        removed_ids = [pin.pk for pin in formset.deleted_objects]
+        # Clear the affected slots together so two rows can exchange positions in one save.
+        PinnedProblem.objects.filter(pk__in=replaced_ids + removed_ids).delete()
+        PinnedProblem.objects.bulk_create(pins)
+
+    def get_urls(self):
+        return [path('pinned-problem-select2/', self.admin_site.admin_view(self.pinned_problem_select2),
+                     name='judge_sitecontentsettings_pinned_problem_select2')] + super().get_urls()
+
+    def pinned_problem_select2(self, request):
+        if not self.has_change_permission(request):
+            raise PermissionDenied
+        return PinnedProblemSelect2View.as_view()(request)
 
     def has_module_permission(self, request):
         return request.user.is_superuser

@@ -154,6 +154,10 @@
                                 <i class="fa fa-check"></i>{{ sort_order.solved }}
                             </a>
                         </th>
+                    {% elif show_pin_column %}
+                        <th class="solved" title="{{ _('Pinned problems') }}" aria-label="{{ _('Pinned problems') }}">
+                            <i class="fa fa-thumb-tack" aria-hidden="true"></i>
+                        </th>
                     {% endif %}
                     <th class="problem-code">
                         <a href="{{ sort_links.code }}">{{ _('ID') }}{{ sort_order.code}}</a>
@@ -188,7 +192,26 @@
                 <tbody>
                 {% for problem in problems %}
                     <tr>
-                        {% if request.user.is_authenticated %}
+                        {% if problem.pin_position is defined and problem.pin_position < unpinned_position %}
+                            {% if problem.id in completed_problem_ids %}
+                                {% set pin_state, pin_label, solved = 'solved', _('Pinned problem, solved'), 1 %}
+                            {% elif problem.id in attempted_problems %}
+                                {% set pin_state, pin_label, solved = 'attempted', _('Pinned problem, attempted'), 0 %}
+                            {% else %}
+                                {% set pin_state, pin_label, solved = 'new', _('Pinned problem, not attempted'), -1 %}
+                            {% endif %}
+                            <td class="solved" solved="{{ solved }}">
+                                {% set pin_icon %}
+                                    <i class="fa fa-thumb-tack problem-pin-{{ pin_state }}" role="img"
+                                       aria-label="{{ pin_label }}" title="{{ pin_label }}"></i>
+                                {% endset %}
+                                {% if solved >= 0 %}
+                                    <a href="{{ url('user_submissions', problem.code, request.user.username) }}">{{ pin_icon }}</a>
+                                {% else %}
+                                    {{ pin_icon }}
+                                {% endif %}
+                            </td>
+                        {% elif request.user.is_authenticated %}
                             {% if problem.id in completed_problem_ids %}
                                 <td class="solved" solved="1">
                                     <a href="{{ url('user_submissions', problem.code, request.user.username) }}">
@@ -218,6 +241,8 @@
                                     {% endif %}
                                 </td>
                             {% endif %}
+                        {% elif show_pin_column %}
+                            <td class="solved"></td>
                         {% endif %}
                         <td class="problem-code">
                             <a href="{{ url('problem_detail', problem.code) }}">{{ problem.code}}</a>

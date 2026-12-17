@@ -12,7 +12,8 @@ from django.contrib.auth.mixins import LoginRequiredMixin, PermissionRequiredMix
 from django.core.management.base import CommandError
 from django.core.exceptions import ObjectDoesNotExist, PermissionDenied
 from django.db import transaction
-from django.db.models import BooleanField, Case, Prefetch, Q, When
+from django.db.models import BooleanField, Case, IntegerField, OuterRef, Prefetch, Q, Subquery, Value, When
+from django.db.models.functions import Coalesce
 from django.db.utils import ProgrammingError
 from django.http import Http404, HttpResponse, HttpResponseForbidden, HttpResponseRedirect
 from django.shortcuts import get_object_or_404
@@ -33,7 +34,8 @@ from judge.forms import FREE_ORGANIZATION_PLAN_MESSAGE, LanguageLimitFormSet, Pr
     ProblemImportPolygonForm, \
     ProblemImportPolygonStatementFormSet, ProblemSubmitForm, ProposeProblemSolutionFormSet
 from judge.models import ContestSubmission, ExamCategory, ExamTag, ExamTagProblemPoint, Language, LanguageLimit, \
-    Problem, ProblemGroup, ProblemTranslation, ProblemType, RuntimeVersion, Solution, Submission, SubmissionSource
+    PinnedProblem, Problem, ProblemGroup, ProblemTranslation, ProblemType, RuntimeVersion, Solution, Submission, \
+    SubmissionSource
 from judge.tasks import on_new_problem
 from judge.template_context import misc_config
 from judge.utils.exam_offline import locked_submission
@@ -387,6 +389,8 @@ class ProblemList(QueryStringSortMixin, TitleMixin, SolvedProblemMixin, ListView
     context_object_name = 'problems'
     template_name = 'problem/list.html'
     paginate_by = 50
+    prioritize_pinned = False
+    unpinned_position = PinnedProblem.MAX_COUNT + 1
     sql_sort = frozenset(('points', 'ac_rate', 'user_count', 'code', 'date'))
     manual_sort = frozenset(('name', 'group', 'solved', 'type', 'editorial'))
     all_sorts = sql_sort | manual_sort
@@ -400,6 +404,13 @@ class ProblemList(QueryStringSortMixin, TitleMixin, SolvedProblemMixin, ListView
                                   count=queryset.values('pk').count(),
                                   allow_empty_first_page=allow_empty_first_page, **kwargs)
         queryset = queryset.add_i18n_name(self.request.LANGUAGE_CODE)
+        if self.prioritize_pinned:
+            pins = PinnedProblem.objects.filter(site_content_settings_id=1, problem_id=OuterRef('pk')).order_by()
+            queryset = queryset.annotate(pin_position=Coalesce(
+                Case(When(is_public=True, is_organization_private=False, then=Subquery(pins.values('position')[:1])),
+                     output_field=IntegerField()),
+                Value(self.unpinned_position),
+            ))
         sort_key = self.order.lstrip('-')
         if sort_key in self.sql_sort:
             queryset = queryset.order_by(self.order, 'id')
@@ -429,6 +440,14 @@ class ProblemList(QueryStringSortMixin, TitleMixin, SolvedProblemMixin, ListView
                 queryset = list(queryset)
                 queryset.sort(key=lambda problem: problem.types_list[0] if problem.types_list else '',
                               reverse=self.order.startswith('-'))
+        if self.prioritize_pinned:
+            if isinstance(queryset, list):
+                queryset.sort(key=lambda problem: problem.pin_position)
+            elif queryset.query.extra_order_by:
+                # Preserve relevance if full-text search still supplies the ordering.
+                queryset = queryset.extra(order_by=('pin_position', *queryset.query.extra_order_by))
+            else:
+                queryset = queryset.order_by('pin_position', *queryset.query.order_by)
         paginator.object_list = queryset
         return paginator
 
@@ -509,6 +528,10 @@ class ProblemList(QueryStringSortMixin, TitleMixin, SolvedProblemMixin, ListView
         context['search_query'] = self.search_query
         context['completed_problem_ids'] = self.get_completed_problems()
         context['attempted_problems'] = self.get_attempted_problems()
+        context['unpinned_position'] = self.unpinned_position
+        context['show_pin_column'] = (self.prioritize_pinned and not self.request.user.is_authenticated and
+                                      any(problem.pin_position < self.unpinned_position
+                                          for problem in context['problems']))
         context['hot_problems'] = self.get_hot_problems()
         context['point_start'], context['point_end'], context['point_values'] = self.get_noui_slider_points()
         context.update(self.get_sort_context())
