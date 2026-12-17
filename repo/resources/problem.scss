@@ -155,6 +155,26 @@ ul.problem-list {
     color: orange;
 }
 
+.problem-pin-new {
+    color: #000;
+
+    @if not $is_light_theme {
+        text-shadow: 0 0 2px #fff, 0 0 2px #fff;
+    }
+}
+
+.problem-pin-attempted {
+    color: #d3a500;
+}
+
+.problem-pin-solved {
+    color: #24873b;
+
+    @if not $is_light_theme {
+        color: #44ad41;
+    }
+}
+
 .has-editorial-color {
     color: #44AD41;
 }

@@ -2,7 +2,7 @@ import re
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.core.validators import URLValidator
+from django.core.validators import MaxValueValidator, MinValueValidator, URLValidator
 from django.db import models
 from django.db.models import CASCADE
 from django.urls import reverse
@@ -13,7 +13,9 @@ from mptt.models import MPTTModel
 
 from judge.models.profile import Organization, Profile
 
-__all__ = ['MiscConfig', 'SiteContentSettings', 'validate_regex', 'NavigationBar', 'BlogPost']
+__all__ = ['MiscConfig', 'SiteContentSettings', 'PinnedProblem', 'validate_regex', 'NavigationBar', 'BlogPost']
+
+PINNED_PROBLEM_LIMIT = 50
 
 
 class MiscConfig(models.Model):
@@ -48,6 +50,32 @@ class SiteContentSettings(models.Model):
 
     def __str__(self):
         return str(self._meta.verbose_name)
+
+
+class PinnedProblem(models.Model):
+    MAX_COUNT = PINNED_PROBLEM_LIMIT
+
+    site_content_settings = models.ForeignKey(SiteContentSettings, related_name='problem_pins', on_delete=CASCADE)
+    problem = models.ForeignKey('Problem', verbose_name=_('problem'), on_delete=CASCADE, related_name='+')
+    position = models.PositiveSmallIntegerField(
+        _('Order'), validators=[MinValueValidator(1), MaxValueValidator(MAX_COUNT)],
+        help_text=_('Smaller numbers appear first.'),
+    )
+
+    class Meta:
+        ordering = ('position',)
+        verbose_name = _('Pinned problem')
+        verbose_name_plural = _('Pinned problems')
+        constraints = [
+            models.UniqueConstraint(fields=['site_content_settings', 'problem'], name='site_pin_unique_problem'),
+            models.UniqueConstraint(fields=['site_content_settings', 'position'], name='site_pin_unique_position'),
+            models.CheckConstraint(
+                check=models.Q(position__gte=1, position__lte=PINNED_PROBLEM_LIMIT), name='site_pin_position_range',
+            ),
+        ]
+
+    def __str__(self):
+        return self.problem.code
 
 
 def validate_regex(regex):

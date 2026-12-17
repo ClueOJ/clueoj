@@ -10225,3 +10225,39 @@ msgstr "Phiên bản này có slug cũ. Hãy sửa tổ chức từ trang chỉn
 
 msgid "The problem code changed. Reload the page and try again."
 msgstr "Mã bài vừa thay đổi. Hãy tải lại trang và thử lại."
+
+msgid "Pinned problems"
+msgstr "Bài tập ghim"
+
+msgid "Search by problem code or name."
+msgstr "Tìm theo mã hoặc tên bài."
+
+msgid "Pinned problem"
+msgstr "Bài tập ghim"
+
+msgid "Order"
+msgstr "Thứ tự"
+
+msgid "Smaller numbers appear first."
+msgstr "Số nhỏ hơn xuất hiện trước."
+
+msgid "Unavailable for pinning"
+msgstr "Hiện không đủ điều kiện ghim"
+
+msgid "The pinned problems changed. Reload the page and try again."
+msgstr "Danh sách ghim vừa thay đổi. Hãy tải lại trang rồi thử lại."
+
+msgid "Each pinned problem needs a different order number."
+msgstr "Mỗi bài ghim cần một số thứ tự khác nhau."
+
+msgid "This problem is already pinned."
+msgstr "Bài tập này đã có trong danh sách ghim."
+
+msgid "Pinned problem, solved"
+msgstr "Bài đã ghim, đã AC"
+
+msgid "Pinned problem, attempted"
+msgstr "Bài đã ghim, đã nộp nhưng chưa AC"
+
+msgid "Pinned problem, not attempted"
+msgstr "Bài đã ghim, chưa nộp"
