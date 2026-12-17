@@ -197,8 +197,8 @@
                         {% endif %}
                     {% endif %}
                     <b>{{ _('Final score:') }}</b>
-                    {{ submission.case_points|floatformat(-3) }}/{{ submission.case_total|floatformat(0) }}
-                    {% with points=submission.points|floatformat(3), total=submission.problem.points|floatformat(3) %}
+                    {{ submission.case_points|submission_score }}/{{ submission.case_total|floatformat(0) }}
+                    {% with points=submission.points|submission_score, total=submission.problem.points|submission_score %}
                         ({{ _('%(points)s/%(total)s points', points=points, total=total) }})
                     {% endwith %}
                     {% if is_pretest and submission.result == "AC" %}

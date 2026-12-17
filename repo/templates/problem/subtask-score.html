@@ -4,7 +4,7 @@
             <div><b>{{ _('Your cumulative score') }}:</b></div>
             <details class="cumulative-score-details">
                 <summary>
-                    <b class="cumulative-score-summary-total">{{ cumulative_score.case_points|floatformat(-3) }} / {{ cumulative_score.case_total|floatformat(-3) }}</b>
+                    <b class="cumulative-score-summary-total">{{ cumulative_score.case_points|submission_score }} / {{ cumulative_score.case_total|submission_score }}</b>
                     <span class="cumulative-score-count">({{ cumulative_score.subtasks|length }} {{ _('Subtasks') }})</span>
                 </summary>
                 <div class="cumulative-score-breakdown">
@@ -13,12 +13,12 @@
                         <tbody>{% for subtask in cumulative_score.subtasks %}
                             <tr><td>{{ subtask.batch }}</td><td>
                                 {% if subtask.submission_id %}<a href="{{ url('submission_status', subtask.submission_id) }}">{% endif %}
-                                {{ subtask.points|floatformat(-3) }} / {{ subtask.total|floatformat(-3) }}
+                                {{ subtask.points|submission_score }} / {{ subtask.total|submission_score }}
                                 {% if subtask.submission_id %}</a>{% endif %}
                             </td></tr>
                         {% endfor %}
                             <tr class="cumulative-score-total"><td>{{ _('Total:') }}</td><td>
-                                {{ cumulative_score.case_points|floatformat(-3) }} / {{ cumulative_score.case_total|floatformat(-3) }}
+                                {{ cumulative_score.case_points|submission_score }} / {{ cumulative_score.case_total|submission_score }}
                             </td></tr>
                         </tbody>
                     </table>
