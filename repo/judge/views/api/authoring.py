@@ -20,7 +20,7 @@ from django.views.decorators.csrf import csrf_exempt
 from judge.models import MCPAction, Problem, ProblemDataManifest, ProblemGroup, ProblemInvocation, ProblemType
 from judge.utils.authoring import (AuthoringConflict, apply_test_data, check_authoring_problem,
                                    check_authoring_problem_metadata, check_fields, configure_sources,
-                                   create_problem_draft, update_problem_draft)
+                                   create_problem_draft, update_problem_draft, update_test_checker)
 from judge.utils.invocation_report import build_report
 from judge.utils.invocations import create_invocation, full_layout
 from judge.utils.mcp import find_token, record_request
@@ -123,7 +123,17 @@ def describe_source(source):
 
 def describe_test_data(problem):
     manifest = ProblemDataManifest.objects.filter(problem=problem).first()
+    data = getattr(problem, 'data_files', None)
+    checker = data.checker if data else 'standard'
+    try:
+        args = json.loads(data.checker_args or '{}') if checker == 'bridged' else {}
+    except ValueError:
+        args = {}
+    checker_type = args.get('type', 'default') if checker == 'bridged' and isinstance(args, dict) else None
     return {'locked': problem.is_locked, 'groups': full_layout(problem) or [],
+            'checker': checker, 'checker_type': checker_type,
+            'treat_checker_points_as_percentage': args.get('treat_checker_points_as_percentage', True)
+            if checker_type == 'testlib' else None,
             'manifest_sha256': manifest.sha256 if manifest else None,
             'remote_ready': bool(manifest and manifest.sha256 and manifest.ready_sha256 == manifest.sha256)}
 
@@ -184,17 +194,37 @@ def get_draft(request, user, code):
 def update_draft(request, user, code):
     problem = load_problem(code, check_problem=check_authoring_problem_metadata)
     problem = update_problem_draft(user, problem, json_body(request))
-    return JsonResponse(describe_problem_metadata(problem))
+    return JsonResponse({**describe_problem_metadata(problem), 'pdf_url': problem.pdf_url})
 
 
 @authoring_endpoint('POST', MCPAction.APPLY_TESTS)
 def upload_tests(request, user, code):
     problem = load_problem(code)
-    if (request.content_type != 'multipart/form-data' or set(request.FILES) != {'test_archive'} or
-            set(request.POST) != {'groups'} or len(request.FILES.getlist('test_archive')) != 1 or
-            len(request.POST.getlist('groups')) != 1):
-        raise ValidationError('Send one test_archive file and one groups JSON value as multipart/form-data.')
-    apply_test_data(problem, request.FILES['test_archive'], json.loads(request.POST['groups']))
+    if (request.content_type != 'multipart/form-data' or
+            not {'test_archive'} <= set(request.FILES) <= {'test_archive', 'custom_checker'} or
+            not {'groups'} <= set(request.POST) <= {'groups', 'checker_settings'} or
+            any(len(values) != 1 for _, values in (*request.FILES.lists(), *request.POST.lists()))):
+        raise ValidationError('Send one test_archive file, one groups JSON value and optional checker settings.')
+    options = json.loads(request.POST.get('checker_settings', '{}'))
+    apply_test_data(problem, request.FILES['test_archive'], json.loads(request.POST['groups']),
+                    options, request.FILES.get('custom_checker'))
+    problem.refresh_from_db()
+    return JsonResponse(describe_test_data(problem))
+
+
+@authoring_endpoint('POST', MCPAction.APPLY_TESTS)
+def edit_test_checker(request, user, code):
+    problem = load_problem(code)
+    custom_checker = None
+    if request.content_type == 'multipart/form-data':
+        if (set(request.FILES) != {'custom_checker'} or set(request.POST) != {'checker_settings'} or
+                len(request.FILES.getlist('custom_checker')) != 1 or len(request.POST.getlist('checker_settings')) != 1):
+            raise ValidationError('Send one custom_checker file and one checker_settings JSON value.')
+        custom_checker = request.FILES['custom_checker']
+        options = json.loads(request.POST['checker_settings'])
+    else:
+        options = json_body(request)
+    update_test_checker(problem, options, custom_checker)
     problem.refresh_from_db()
     return JsonResponse(describe_test_data(problem))
 
