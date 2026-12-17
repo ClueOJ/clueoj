@@ -5,6 +5,7 @@ from django.core.cache import cache
 from django.utils import timezone
 from django.utils.translation import gettext as _
 
+from judge.caching import user_completed_cache_key
 from judge.models import Problem, Profile, Submission
 from judge.utils.batch_scoring import scaled_score
 from judge.utils.celery import Progress
@@ -68,7 +69,7 @@ def rescore_problem(self, problem_id, publicy_changed=False):
         for profile in profiles.iterator():
             profile._updating_stats_only = True
             profile.calculate_points()
-            cache.delete('user_complete:%d' % profile.id)
+            cache.delete(user_completed_cache_key(profile.id))
             cache.delete('user_attempted:%d' % profile.id)
             users += 1
             if users % 10 == 0:

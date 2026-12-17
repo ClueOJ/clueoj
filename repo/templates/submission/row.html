@@ -15,7 +15,7 @@
                 {%- if submission.status in ('IE', 'CE', 'AB') -%}
                     ---
                 {%- else -%}
-                    {{ submission.case_points|floatformat(-3) }} / {{ submission.case_total|floatformat(0) }}
+                    {{ submission.case_points|submission_score }}/{{ submission.case_total|floatformat(0) }}
                 {%- endif -%}
             {%- endif -%}
         {%- else -%}

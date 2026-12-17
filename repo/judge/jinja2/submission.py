@@ -1,7 +1,16 @@
 from operator import attrgetter
 
+from django.template.defaultfilters import floatformat
+from django.utils.formats import get_format
+
 from judge.models import SubmissionSourceAccess
 from . import registry
+
+
+@registry.filter
+def submission_score(value):
+    # floatformat(-3) keeps decimals for a fractional input rounded to an integer.
+    return floatformat(value, -3).removesuffix(get_format('DECIMAL_SEPARATOR') + '000')
 
 
 # TODO: maybe refactor this?

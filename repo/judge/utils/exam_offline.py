@@ -12,6 +12,7 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
 
+from judge.caching import user_completed_cache_key
 from judge.models import (ExamOfflineAttempt, ExamOfflineAttemptProblem, ExamOfflineSubmission,
                           ExamTag, Profile, Submission)
 
@@ -51,7 +52,7 @@ def reveal_attempt(user_id, attempt_id):
         from django.core.cache import cache
         from judge.tasks.exam_offline import refresh_offline_progress
         def published():
-            cache.delete_many(['user_complete:%d' % user_id, 'user_attempted:%s' % user_id])
+            cache.delete_many([user_completed_cache_key(user_id), 'user_attempted:%s' % user_id])
             refresh_offline_progress.delay(attempt.id)
         transaction.on_commit(published)
         return attempt

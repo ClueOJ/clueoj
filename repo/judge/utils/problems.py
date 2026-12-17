@@ -2,14 +2,17 @@ from collections import defaultdict
 from math import e
 
 from django.core.cache import cache
-from django.db.models import Case, Count, ExpressionWrapper, F, When
+from django.db.models import Case, Count, ExpressionWrapper, F, Q, When
 from django.db.models.fields import FloatField
 from django.utils import timezone
 from django.utils.translation import gettext_noop
 
+from judge.caching import user_completed_cache_key
 from judge.models import Problem, Submission
+from judge.utils.batch_scoring import FULL_SCORE_REL_TOL
 
-__all__ = ['contest_completed_ids', 'get_result_data', 'user_completed_ids', 'user_editable_ids', 'user_tester_ids']
+__all__ = ['contest_completed_ids', 'get_result_data', 'user_completed_ids', 'user_completed_problem_ids',
+           'user_editable_ids', 'user_tester_ids']
 
 
 def user_tester_ids(profile):
@@ -30,12 +33,22 @@ def contest_completed_ids(participation):
     return result
 
 
+def user_completed_problem_ids(profile):
+    total = F('case_total')
+    full_score = Q(case_points__gte=total) | Q(
+        case_total__gt=0,
+        score_shortfall__lte=total * FULL_SCORE_REL_TOL,
+    )
+    return (Submission.visible.alias(score_shortfall=total - F('case_points'))
+            .filter(full_score, user=profile, result='AC')
+            .order_by().values_list('problem_id', flat=True).distinct())
+
+
 def user_completed_ids(profile):
-    key = 'user_complete:%d' % profile.id
+    key = user_completed_cache_key(profile.id)
     result = cache.get(key)
     if result is None:
-        result = set(Submission.visible.filter(user=profile, result='AC', case_points__gte=F('case_total'))
-                     .values_list('problem_id', flat=True).distinct())
+        result = set(user_completed_problem_ids(profile))
         cache.set(key, result, 86400)
     return result
 

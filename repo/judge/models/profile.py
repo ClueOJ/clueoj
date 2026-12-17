@@ -10,7 +10,7 @@ from django.conf import settings
 from django.contrib.auth.models import User
 from django.core.validators import RegexValidator
 from django.db import models
-from django.db.models import F, Max, Q, Sum
+from django.db.models import Max, Q, Sum
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.crypto import salted_hmac
@@ -364,6 +364,7 @@ class Profile(models.Model):
 
     def _calculate_points(self, table, *, rebuilding_problem=None):
         from judge.models import Problem
+        from judge.utils.problems import user_completed_problem_ids
         from judge.utils.subtask_scoring import user_problem_scores
         public_problems = Problem.get_public_problems()
         data = sorted((value for value in user_problem_scores(
@@ -371,11 +372,7 @@ class Profile(models.Model):
                       reverse=True)
         bonus_function = settings.DMOJ_PP_BONUS_FUNCTION
         points = sum(data)
-        problems = (
-            public_problems.filter(submission__offline_hidden=False, submission__user=self, submission__result='AC',
-                                   submission__case_points__gte=F('submission__case_total'))
-            .values('id').distinct().count()
-        )
+        problems = public_problems.filter(pk__in=user_completed_problem_ids(self)).count()
         pp = sum(x * y for x, y in zip(table, data)) + bonus_function(problems)
         if not float_compare_equal(self.points, points) or \
            problems != self.problem_count or \

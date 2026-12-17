@@ -14,6 +14,7 @@ from django.utils.translation import gettext, gettext_lazy as _, ngettext, pgett
 from reversion.admin import VersionAdmin
 
 from django_ace import AceWidget
+from judge.caching import user_completed_cache_key
 from judge.models import ContestParticipation, ContestProblem, ContestSubmission, Profile, Submission, \
     SubmissionSource, SubmissionTestCase
 from judge.utils.raw_sql import use_straight_join
@@ -195,7 +196,7 @@ class SubmissionAdmin(VersionAdmin):
 
         for profile in Profile.objects.filter(id__in=queryset.values_list('user_id', flat=True).distinct()):
             profile.calculate_points()
-            cache.delete('user_complete:%d' % profile.id)
+            cache.delete(user_completed_cache_key(profile.id))
             cache.delete('user_attempted:%d' % profile.id)
 
         for participation in ContestParticipation.objects.filter(

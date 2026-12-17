@@ -18,6 +18,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from judge.bridge.judge_handler import JudgeHandler
+from judge.caching import finished_submission
 from judge.judgeapi import judge_submission
 from judge.models import (Language, LanguageLimit, Problem, ProblemData, ProblemTestCase, Profile,
                           Submission, SubmissionSource, SubmissionTestCase)
@@ -27,6 +28,7 @@ from judge.tasks.subtask_scoring import (_dispatch, _rebuild_step, rebuild_subta
                                         refresh_contest_subtask_scores, set_subtask_scoring)
 from judge.utils.batch_scoring import finalize_batch_results, save_batch_policies, scoring_snapshot
 from judge.utils.problem_data import ProblemDataCompiler
+from judge.utils.problems import user_completed_ids, user_completed_problem_ids
 from judge.utils.subtask_scoring import (cumulative_breakdown, schedule_contest_score_refresh,
                                         user_problem_scores, validate_configuration)
 from judge.views.subtask_scoring import configure_subtask_scoring
@@ -96,6 +98,7 @@ class CumulativeScoringTests(CumulativeFixtureMixin, TestCase):
         self.profile.calculate_points()
         self.assertEqual(self.profile.points, 100)
         self.assertEqual(self.profile.problem_count, 0)
+        self.assertNotIn(self.problem.pk, user_completed_problem_ids(self.profile))
         breakdown = cumulative_breakdown(self.profile.pk, self.problem)
         self.assertEqual([row['submission_id'] for row in breakdown['subtasks']], [first.pk, second.pk])
         rows, _ = get_pp_breakdown(self.profile)
@@ -104,6 +107,45 @@ class CumulativeScoringTests(CumulativeFixtureMixin, TestCase):
         first.refresh_from_db()
         second.refresh_from_db()
         self.assertEqual((first.points, second.points), (30, 70))
+
+    def test_full_ac_with_float_noise_is_solved_with_or_without_cumulative_scoring(self):
+        submission = self.submission((1, 1))
+        Submission.objects.filter(pk=submission.pk).update(result='AC', case_points=99.99999999999999)
+        submission.batch_results.filter(batch=2).update(points=69.99999999999999)
+        partial = create_problem(code='nearfullpartial', is_public=True, partial=True, points=100)
+        Submission.objects.create(problem=partial, user=self.profile, language=self.language,
+                                  status='D', result='AC', case_points=99.9999, case_total=100, points=100)
+        finished_submission(submission)
+        self.addCleanup(finished_submission, submission)
+        self.problem.authors.add(self.profile)
+        self.client.force_login(self.users['normal'])
+        detail_url = reverse('problem_detail', args=[self.problem.code])
+        partial_url = reverse('problem_detail', args=[partial.code])
+        list_url = reverse('problem_list')
+
+        for cumulative in (False, True):
+            with self.subTest(cumulative=cumulative):
+                if cumulative:
+                    self.activate()
+                self.assertIn(self.problem.pk, user_completed_ids(self.profile))
+                self.assertNotIn(partial.pk, user_completed_ids(self.profile))
+                self.profile.calculate_points()
+                self.assertEqual(self.profile.problem_count, 1)
+
+                response = self.client.get(detail_url)
+                self.assertContains(response, 'solved-problem-color title-state fa fa-check-circle')
+                if cumulative:
+                    self.assertContains(response, '<b class="cumulative-score-summary-total">100 / 100</b>')
+                    self.assertContains(response, '70 / 70')
+
+                response = self.client.get(list_url, {'hide_solved': '1'})
+                self.assertNotContains(response, f'href="{detail_url}"')
+                self.assertContains(response, f'href="{partial_url}"')
+
+                Problem.objects.filter(pk=self.problem.pk).update(is_public=False)
+                response = self.client.get(detail_url)
+                self.assertContains(response, 'solved-problem-color title-state fa fa-lock')
+                Problem.objects.filter(pk=self.problem.pk).update(is_public=True)
 
     def test_off_keeps_existing_max_submission_rule(self):
         self.submission((1, 0))

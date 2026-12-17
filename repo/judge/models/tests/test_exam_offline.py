@@ -8,6 +8,7 @@ from django.test import RequestFactory, TestCase
 from django.urls import resolve
 from django.utils import timezone
 
+from judge.caching import user_completed_cache_key
 from judge.models import (ExamOfflineAttempt, ExamOfflineSubmission, ExamTag, ExamTagProblemPoint,
                           Language, Profile, Submission, SubmissionSource)
 from judge.models.tests.util import CommonDataMixin, create_contest, create_contest_participation, create_problem
@@ -205,7 +206,7 @@ class OfflineExamTests(CommonDataMixin, TestCase):
         from judge.utils.problems import user_completed_ids
         attempt = self.start()
         sub = self.submit(attempt)
-        cache.delete('user_complete:%d' % self.profile.pk)
+        cache.delete(user_completed_cache_key(self.profile.pk))
         self.assertNotIn(self.problem.pk, user_completed_ids(self.profile))
         attempt = finish_attempt(self.profile.pk, attempt.pk, early=True)
         sub.refresh_from_db()
@@ -226,7 +227,7 @@ class OfflineExamTests(CommonDataMixin, TestCase):
         finish_attempt(self.profile.pk, attempt.pk, early=True)
         Submission.objects.create(user=self.profile, problem=self.problem, language=self.language,
                                   status='D', result='AC', case_points=10, case_total=10)
-        cache.delete('user_complete:%d' % self.profile.pk)
+        cache.delete(user_completed_cache_key(self.profile.pk))
         self.assertIn(self.problem.pk, user_completed_ids(self.profile))
         original.refresh_from_db()
         self.assertTrue(original.offline_hidden)
