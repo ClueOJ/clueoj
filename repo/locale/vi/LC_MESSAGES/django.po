@@ -8507,8 +8507,11 @@ msgstr ""
 "Nếu vẫn bằng cả điểm lẫn thời gian sau phạt, xét mốc muộn nhất trong các lần "
 "đầu đạt điểm cao nhất ở từng bài. Ai có mốc trước phạt sớm hơn thì xếp trên."
 
-msgid "For ClueOJ, the separate fields above override ranking options in this JSON."
-msgstr "Với format ClueOJ, các trường riêng phía trên được ưu tiên hơn tùy chọn xếp hạng trong JSON này."
+msgid "For ClueOJ, edit the ranking settings using the dedicated fields above."
+msgstr "Với format ClueOJ, hãy chỉnh cấu hình xếp hạng bằng các trường riêng phía trên."
+
+msgid "You cannot edit JSON directly for ClueOJ. Use the ranking fields above."
+msgstr "Không thể sửa JSON trực tiếp cho format ClueOJ. Hãy dùng các trường xếp hạng phía trên."
 
 msgid ""
 "Ties will be broken by the sum of the last score altering submission time on "

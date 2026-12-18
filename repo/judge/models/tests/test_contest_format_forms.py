@@ -64,11 +64,13 @@ class VNOJContestFormatFormTests(TestCase):
                          {'LSO': False, 'penalty': 8, 'score_only': False, 'secondary_tiebreaker': True})
         rescore.assert_called_once_with(self.contest)
 
-    def test_admin_uses_dedicated_fields_instead_of_json(self):
+    def test_admin_saves_dedicated_fields_with_unchanged_json(self):
+        self.contest.format_name = 'vnoj'
+        self.contest.format_config = {'LSO': True, 'penalty': 10}
+        self.contest.save()
         url = reverse('admin:judge_contest_change', args=[self.contest.pk])
         data = self.contest_form_data(url)
-        data.update(format_name='vnoj',
-                    format_config='{"LSO": true, "penalty": "ignored", "score_only": true, "secondary_tiebreaker": true}',
+        data.update(format_config='{ "penalty": 10, "LSO": true }',
                     vnoj_penalty='0', vnoj_lso='false', vnoj_secondary_tiebreaker='false')
         with patch('judge.admin.contest.schedule_contest_rescore') as rescore:
             response = self.client.post(url, data)
@@ -78,6 +80,30 @@ class VNOJContestFormatFormTests(TestCase):
         self.assertEqual(self.contest.format_config,
                          {'LSO': False, 'penalty': 0, 'score_only': False, 'secondary_tiebreaker': False})
         rescore.assert_called_once_with(self.contest)
+
+    def test_admin_rejects_json_changes_when_switching_to_clueoj(self):
+        url = reverse('admin:judge_contest_change', args=[self.contest.pk])
+        data = self.contest_form_data(url)
+        data.update(format_name='vnoj', format_config='{"penalty": 15}', vnoj_penalty='0')
+        with patch('judge.admin.contest.schedule_contest_rescore') as rescore:
+            response = self.client.post(url, data)
+        self.assertEqual(response.status_code, 200)
+        form = response.context_data['adminform'].form
+        self.assertEqual(form.errors.as_data()['format_config'][0].code, 'clueoj_json_read_only')
+        self.contest.refresh_from_db()
+        self.assertEqual(self.contest.format_name, 'atcoder')
+        self.assertEqual(self.contest.format_config, {'penalty': 10})
+        rescore.assert_not_called()
+
+    def test_admin_can_edit_json_for_other_formats(self):
+        url = reverse('admin:judge_contest_change', args=[self.contest.pk])
+        data = self.contest_form_data(url)
+        data['format_config'] = '{"penalty": 15}'
+        with patch('judge.admin.contest.schedule_contest_rescore'):
+            response = self.client.post(url, data)
+        self.assertEqual(response.status_code, 302)
+        self.contest.refresh_from_db()
+        self.assertEqual(self.contest.format_config, {'penalty': 15})
 
     def test_score_only_keeps_saved_time_options_and_ignores_hidden_values(self):
         self.contest.format_name = 'vnoj'

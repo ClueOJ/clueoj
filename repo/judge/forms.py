@@ -1066,7 +1066,7 @@ class ContestFormatForm(ModelForm):
             config_field = self.fields['format_config']
             config_field.help_text = format_lazy(
                 '{} {}', config_field.help_text,
-                _('For ClueOJ, the separate fields above override ranking options in this JSON.'),
+                _('For ClueOJ, edit the ranking settings using the dedicated fields above.'),
             )
 
         previous_format = self.instance.format_name
@@ -1108,13 +1108,22 @@ class ContestFormatForm(ModelForm):
                 self.instance.format_config = None
             return cleaned_data
 
+        config = self.original_format_config
+        if has_json_field:
+            if 'format_config' not in cleaned_data:
+                return cleaned_data
+            posted_config = cleaned_data['format_config']
+            if json.dumps(posted_config, sort_keys=True) != json.dumps(config, sort_keys=True):
+                self.add_error('format_config', ValidationError(
+                    _('You cannot edit JSON directly for ClueOJ. Use the ranking fields above.'),
+                    code='clueoj_json_read_only',
+                ))
+                return cleaned_data
+
         if not {'vnoj_score_only', *self.timed_vnoj_fields}.issubset(cleaned_data):
             return cleaned_data
 
-        if has_json_field and 'format_config' not in cleaned_data:
-            return cleaned_data
-        config = cleaned_data.get('format_config', self.original_format_config)
-        if self.instance.format_name != 'vnoj' and config == self.original_format_config:
+        if self.instance.format_name != 'vnoj':
             config = None
         if config is not None and not isinstance(config, dict):
             return cleaned_data
