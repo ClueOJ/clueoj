@@ -1,0 +1,45 @@
+{{ select_widget }}
+<div class="helptext"{% if help_id %} id="{{ help_id }}"{% endif %}>{{ help_text }}</div>
+<details class="contest-format-reference">
+    <summary>{{ _('See the legacy contest formats') }} <span>{{ _('here') }}</span>.</summary>
+    <p>{{ _('Select ClueOJ and use the corresponding settings below to reproduce the old ranking rules.') }}</p>
+    <div class="contest-format-reference-table" role="region" aria-label="{{ _('Legacy contest format settings') }}"
+         tabindex="0">
+        <table>
+            <thead>
+                <tr>
+                    <th scope="col">{{ _('Legacy format') }}</th>
+                    <th scope="col">{{ _('Tie on equal scores') }}</th>
+                    <th scope="col">{{ _('Last submission only') }}</th>
+                    <th scope="col">{{ _('Penalty (minutes)') }}</th>
+                    <th scope="col">{{ _('Secondary tiebreaker') }}</th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr>
+                    <th scope="row">AtCoder</th>
+                    <td>{{ _('Off') }}</td>
+                    <td>{{ _('On') }}</td>
+                    <td>{{ _('Use old value (5 by default)') }}</td>
+                    <td>{{ _('Off') }}</td>
+                </tr>
+                <tr>
+                    <th scope="row">IOI (pre-2016)</th>
+                    <td>{{ _('On') }}</td>
+                    <td>—</td>
+                    <td>—</td>
+                    <td>—</td>
+                </tr>
+                <tr>
+                    <th scope="row">VNOJ</th>
+                    <td>{{ _('Off') }}</td>
+                    <td>{{ _('Use old value (off by default)') }}</td>
+                    <td>{{ _('Use old value (5 by default)') }}</td>
+                    <td>{{ _('On') }}</td>
+                </tr>
+            </tbody>
+        </table>
+    </div>
+    <p>{{ _('For AtCoder and IOI (pre-2016), set the freeze duration to 0. For VNOJ, keep the old freeze setting.') }}</p>
+    <button type="button" data-close-legacy-formats>{{ _('Close') }}</button>
+</details>

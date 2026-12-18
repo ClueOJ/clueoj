@@ -13,9 +13,11 @@ from django.utils.translation import gettext_lazy as _, ngettext
 from reversion.admin import VersionAdmin
 
 from django_ace import AceWidget
+from judge.forms import ContestFormatForm
 from judge.models import Contest, ContestAnnouncement, ContestJudgingPriority, ContestProblem, ContestSubmission, \
     Profile, Rating, Submission
 from judge.ratings import rate_contest
+from judge.tasks.contest import schedule_contest_rescore
 from judge.utils.organization import OrganizationContestDurationError, validate_organization_contest_duration
 from judge.utils.views import NoBatchDeleteMixin
 from judge.widgets import AdminHeavySelect2MultipleWidget, AdminHeavySelect2Widget, AdminMartorWidget, \
@@ -106,7 +108,7 @@ class ContestAnnouncementInline(admin.StackedInline):
     resend.short_description = 'Resend announcement'
 
 
-class ContestForm(ModelForm):
+class ContestForm(ContestFormatForm):
     priority_judging = BooleanField(label=_('Priority judging'), required=False)
 
     def __init__(self, *args, **kwargs):
@@ -171,7 +173,9 @@ class ContestAdmin(NoBatchDeleteMixin, VersionAdmin):
         (_('Scheduling'), {'fields': ('start_time', 'end_time', 'registration_start', 'registration_end',
                                       'time_limit')}),
         (_('Details'), {'fields': ('description', 'og_image', 'logo_override_image', 'tags', 'summary')}),
-        (_('Format'), {'fields': ('format_name', 'frozen_last_minutes', 'format_config', 'problem_label_script')}),
+        (_('Format'), {'fields': ('format_name', 'vnoj_score_only', 'vnoj_lso', 'vnoj_penalty',
+                                 'vnoj_secondary_tiebreaker', 'frozen_last_minutes', 'format_config',
+                                 'problem_label_script')}),
         (_('Rating'), {'fields': ('is_rated', 'rate_all', 'rating_floor', 'rating_ceiling', 'rate_exclude')}),
         (_('Access'), {'fields': ('access_code', 'is_private', 'private_contestants', 'is_organization_private',
                                   'organizations', 'view_contest_scoreboard')}),
@@ -246,22 +250,15 @@ class ContestAdmin(NoBatchDeleteMixin, VersionAdmin):
                 ContestJudgingPriority.objects.get_or_create(contest=obj)
             else:
                 ContestJudgingPriority.objects.filter(contest=obj).delete()
-        # We need this flag because `save_related` deals with the inlines, but does not know if we have already rescored
-        self._rescored = False
-        if form.changed_data and any(
-            f in form.changed_data for f in ('frozen_last_minutes', 'format_config', 'format_name')
-        ):
-            self._rescore(obj.pk)
-            self._rescored = True
-
         if form.changed_data and 'locked_after' in form.changed_data:
             self.set_locked_after(obj, form.cleaned_data['locked_after'])
 
     def save_related(self, request, form, formsets, change):
         super().save_related(request, form, formsets, change)
-        # Only rescored if we did not already do so in `save_model`
-        if not self._rescored and any(formset.has_changed() for formset in formsets):
-            self._rescore(form.instance.pk)
+        score_fields = {'frozen_last_minutes', 'format_name'}
+        if (form.format_config_changed or score_fields.intersection(form.changed_data)
+                or any(formset.has_changed() for formset in formsets)):
+            schedule_contest_rescore(form.instance)
 
     def has_change_permission(self, request, obj=None):
         if not request.user.has_perm('judge.edit_own_contest'):
@@ -269,10 +266,6 @@ class ContestAdmin(NoBatchDeleteMixin, VersionAdmin):
         if obj is None:
             return True
         return obj.is_editable_by(request.user)
-
-    def _rescore(self, contest_id):
-        from judge.tasks import rescore_contest
-        transaction.on_commit(rescore_contest.s(contest_id=contest_id).delay)
 
     def make_visible(self, request, queryset):
         if not request.user.has_perm('judge.change_contest_visibility'):

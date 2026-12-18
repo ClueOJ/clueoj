@@ -42,7 +42,7 @@ from judge.forms import ContestAnnouncementForm, ContestCloneForm, ContestDownlo
 from judge.models import Contest, ContestAnnouncement, ContestJudgingPriority, ContestMoss, ContestParticipation, \
     ContestProblem, ContestPublicRankingLink, ContestTag, Organization, Problem, ProblemClarification, Profile, Submission
 from judge.tasks import on_new_contest, prepare_contest_data, run_moss
-from judge.tasks.contest import contest_ranking_revision
+from judge.tasks.contest import contest_ranking_revision, schedule_contest_rescore
 from judge.utils.celery import redirect_to_task_status, task_status_by_id, task_status_url_by_id
 from judge.utils.cms import parse_csv_ranking
 from judge.utils.opengraph import generate_opengraph
@@ -1533,6 +1533,7 @@ class EditContest(ContestMixin, LoginRequiredMixin, TitleMixin, UpdateView):
 
     def post(self, request, *args, **kwargs):
         self.object = self.get_object()
+        was_clueoj_format = self.object.format_name == 'vnoj'
         form = self.get_form()
         form_set = self.get_contest_problem_formset()
 
@@ -1550,6 +1551,11 @@ class EditContest(ContestMixin, LoginRequiredMixin, TitleMixin, UpdateView):
 
                 revisions.set_comment(_('Edited from site'))
                 revisions.set_user(self.request.user)
+                if was_clueoj_format or self.object.format_name == 'vnoj':
+                    score_fields = {'format_name', 'frozen_last_minutes'}
+                    if (form.format_config_changed or score_fields.intersection(form.changed_data)
+                            or form_set.has_changed()):
+                        schedule_contest_rescore(self.object)
 
             return HttpResponseRedirect(self.get_success_url())
         else:

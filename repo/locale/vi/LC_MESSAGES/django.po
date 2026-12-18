@@ -1289,10 +1289,10 @@ msgstr "số phút đóng băng"
 #: judge/models/contest.py:91
 msgid ""
 "If set, the scoreboard will be frozen for the last X minutes. Only available "
-"for ICPC and VNOJ format."
+"for ICPC and ClueOJ format."
 msgstr ""
 "Nếu được thiết lập, bảng xếp hạng sẽ dược đóng băng trong X phút cuối. Chỉ "
-"hỗ trợ format ICPC và VNOJ."
+"hỗ trợ format ICPC và ClueOJ."
 
 #: judge/models/contest.py:93 judge/models/problem.py:183
 msgid "publicly visible"
@@ -1516,6 +1516,30 @@ msgstr "định dạng kỳ thi"
 #: judge/models/contest.py:164
 msgid "The contest format module to use."
 msgstr "Dạng mô đun sử dụng cho kỳ thi."
+
+msgid "See the legacy contest formats"
+msgstr "Tham khảo các format contest cũ"
+
+msgid "here"
+msgstr "tại đây"
+
+msgid "Select ClueOJ and use the corresponding settings below to reproduce the old ranking rules."
+msgstr "Chọn ClueOJ rồi đặt các tùy chọn dưới đây để tái hiện cách xếp hạng cũ."
+
+msgid "Legacy contest format settings"
+msgstr "Cấu hình tương ứng với các format contest cũ"
+
+msgid "Legacy format"
+msgstr "Format cũ"
+
+msgid "Use old value (5 by default)"
+msgstr "Giữ giá trị cũ (mặc định 5)"
+
+msgid "Use old value (off by default)"
+msgstr "Giữ giá trị cũ (mặc định tắt)"
+
+msgid "For AtCoder and IOI (pre-2016), set the freeze duration to 0. For VNOJ, keep the old freeze setting."
+msgstr "Khi chuyển từ AtCoder hoặc IOI (pre-2016), đặt số phút đóng băng về 0. Với VNOJ, giữ cài đặt đóng băng cũ."
 
 #: judge/models/contest.py:165
 msgid "contest format configuration"
@@ -8441,6 +8465,60 @@ msgstr "Lần nộp cuối"
 
 msgid "Last Submission"
 msgstr "Bài nộp cuối cùng"
+
+msgid "Last submission only"
+msgstr "Chỉ bài nộp cuối cùng"
+
+msgid "Tie on equal scores"
+msgstr "Đồng hạng khi bằng điểm"
+
+msgid "Contestants with the same total score share the same rank. Time and penalties are ignored."
+msgstr "Thí sinh có cùng tổng điểm sẽ đồng hạng. Hệ thống chỉ xét điểm để xếp hạng."
+
+msgid "Secondary tiebreaker"
+msgstr "Phá hòa phụ"
+
+msgid "How this option works"
+msgstr "Giải thích tùy chọn này"
+
+msgid ""
+"Use the latest time at which you first reached your best score on any "
+"problem. Leave this off to add those times across problems. Penalties still "
+"apply."
+msgstr ""
+"Dùng mốc muộn nhất trong các lần đầu đạt điểm cao nhất ở từng bài. "
+"Khi tắt tùy chọn này, hệ thống cộng các mốc đó lại. Thời gian phạt vẫn được cộng."
+
+msgid "Penalty (minutes)"
+msgstr "Phạt (phút)"
+
+msgid ""
+"Penalty minutes per counted submission before the first one that reaches your "
+"best score on a problem. Enter 0 to disable the penalty."
+msgstr ""
+"Số phút phạt cho mỗi lượt nộp bị tính phạt trước lần đầu đạt điểm cao nhất "
+"của bài. Nhập 0 để tắt phạt."
+
+msgid ""
+"If scores and times including penalties are tied, compare the latest time "
+"each contestant first reached their best score on any problem. The earlier "
+"time ranks higher, before penalties."
+msgstr ""
+"Nếu vẫn bằng cả điểm lẫn thời gian sau phạt, xét mốc muộn nhất trong các lần "
+"đầu đạt điểm cao nhất ở từng bài. Ai có mốc trước phạt sớm hơn thì xếp trên."
+
+msgid "For ClueOJ, the separate fields above override ranking options in this JSON."
+msgstr "Với format ClueOJ, các trường riêng phía trên được ưu tiên hơn tùy chọn xếp hạng trong JSON này."
+
+msgid ""
+"Ties will be broken by the sum of the last score altering submission time on "
+"problems with a non-zero score (including penalty)."
+msgstr ""
+"Khi bằng điểm, hệ thống xét tổng thời gian của các lần đầu đạt điểm cao nhất "
+"ở các bài có điểm, cộng thời gian phạt."
+
+msgid "If still tied, the earlier last score altering submission time wins before penalties."
+msgstr "Nếu vẫn hòa, ai có mốc muộn nhất trước khi cộng phạt sớm hơn thì xếp trên."
 
 msgid "Eligible at"
 msgstr "Đủ điều kiện lúc"

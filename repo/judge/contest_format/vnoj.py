@@ -46,14 +46,8 @@ GROUP BY cp.id
 
 @register_contest_format('vnoj')
 class VNOJContestFormat(DefaultContestFormat):
-    name = gettext_lazy('VNOJ')
-    config_defaults = {'penalty': 5, 'LSO': False}
-    config_validators = {'penalty': lambda x: x >= 0, 'LSO': lambda x: isinstance(x, bool)}
-    """
-        penalty: Number of penalty minutes each incorrect submission adds. Defaults to 5.
-        LSO: Last submission only. If true, cumtime will used the last submission time, not the total time of
-        all submissions.
-    """
+    name = gettext_lazy('ClueOJ')
+    config_defaults = {'penalty': 5, 'LSO': False, 'score_only': False, 'secondary_tiebreaker': True}
 
     @classmethod
     def validate(cls, config):
@@ -61,20 +55,24 @@ class VNOJContestFormat(DefaultContestFormat):
             return
 
         if not isinstance(config, dict):
-            raise ValidationError('VNOJ-styled contest expects no config or dict as config')
+            raise ValidationError('ClueOJ contest expects no config or dict as config')
 
         for key, value in config.items():
             if key not in cls.config_defaults:
                 raise ValidationError('unknown config key "%s"' % key)
             if not isinstance(value, type(cls.config_defaults[key])):
                 raise ValidationError('invalid type for config key "%s"' % key)
-            if not cls.config_validators[key](value):
+            if key == 'penalty' and value < 0:
                 raise ValidationError('invalid value "%s" for config key "%s"' % (value, key))
 
     def __init__(self, contest, config):
         self.config = self.config_defaults.copy()
         self.config.update(config or {})
         self.contest = contest
+
+    @property
+    def uses_time(self):
+        return not self.config['score_only']
 
     def calculate_participation_info(self, participation, frozen=False) -> ParticipationInfo:
         cumtime = 0
@@ -84,6 +82,7 @@ class VNOJContestFormat(DefaultContestFormat):
         format_data = {}
 
         frozen_time = participation.contest.frozen_time
+        penalty_minutes = self.config['penalty'] if self.uses_time else 0
 
         with connection.cursor() as cursor:
             if not frozen:
@@ -95,21 +94,21 @@ class VNOJContestFormat(DefaultContestFormat):
 
             for points, time, prob in cursor.fetchall():
                 time = from_database_time(time)
-                dt = (time - participation.start).total_seconds()
+                dt = (time - participation.start).total_seconds() if self.uses_time else 0
                 # An IE can have a submission result of `None`
                 problem_subs = participation.submissions.exclude(submission__result__isnull=True) \
                                             .exclude(submission__result__in=['IE', 'CE']) \
                                             .filter(problem_id=prob)
 
                 # Compute penalty
-                if self.config['penalty']:
+                if penalty_minutes:
                     subs = problem_subs
                     if frozen:
                         subs = subs.filter(submission__date__lt=frozen_time)
 
                     if points:
                         prev = subs.filter(submission__date__lte=time).count() - 1
-                        penalty += prev * self.config['penalty'] * 60
+                        penalty += prev * penalty_minutes * 60
                     else:
                         # We should always display the penalty, even if the user has a score of 0
                         prev = subs.count()
@@ -132,7 +131,7 @@ class VNOJContestFormat(DefaultContestFormat):
         return ParticipationInfo(
             cumtime=(last if self.config['LSO'] else cumtime) + penalty,
             score=round(score, self.contest.points_precision),
-            tiebreaker=last,
+            tiebreaker=last if self.config['secondary_tiebreaker'] else 0,
             format_data=format_data,
         )
 
@@ -185,7 +184,7 @@ class VNOJContestFormat(DefaultContestFormat):
                         total_ac[problem_id] += 1
 
                         # Only acknowledge first solves for live participations
-                        if participation.virtual == 0 and (min_time is None or min_time > time):
+                        if self.uses_time and participation.virtual == 0 and (min_time is None or min_time > time):
                             min_time = time
                             first_solves[problem_id] = participation.id
 
@@ -195,7 +194,7 @@ class VNOJContestFormat(DefaultContestFormat):
         format_data = (participation.format_data or {}).get(str(contest_problem.id))
 
         if format_data:
-            first_solved = first_solves.get(str(contest_problem.id), None) == participation.id
+            first_solved = self.uses_time and first_solves.get(str(contest_problem.id)) == participation.id
             url = reverse('contest_user_submissions',
                           args=[self.contest.key, participation.user.user.username, contest_problem.problem.code])
 
@@ -204,14 +203,14 @@ class VNOJContestFormat(DefaultContestFormat):
                 penalty = format_html(
                     '<small style="color:red"> ({penalty})</small>',
                     penalty=floatformat(format_data['penalty']),
-                ) if format_data['penalty'] else ''
+                ) if self.uses_time and format_data['penalty'] else ''
 
                 state = (('pretest-' if self.contest.run_pretests_only and contest_problem.is_pretested else '') +
                          ('first-solve ' if first_solved else '') +
                          self.best_solution_state(format_data['points'], contest_problem.points))
 
                 points = floatformat(format_data['points'], -self.contest.points_precision)
-                time = nice_repr(timedelta(seconds=format_data['time']), 'noday')
+                time = nice_repr(timedelta(seconds=format_data['time']), 'noday') if self.uses_time else ''
 
                 return format_html(
                     '<td class="{state}"><a href="{url}"><div>{points}{penalty}</div>'
@@ -235,7 +234,7 @@ class VNOJContestFormat(DefaultContestFormat):
             penalty = format_html(
                 '<small style="color:red"> ({penalty})</small>',
                 penalty=floatformat(format_data[prefix + 'penalty']),
-            ) if format_data[prefix + 'penalty'] else ''
+            ) if self.uses_time and format_data[prefix + 'penalty'] else ''
 
             state = (('pending ' if has_pending else '') +
                      ('pretest-' if self.contest.run_pretests_only and contest_problem.is_pretested else '') +
@@ -243,12 +242,12 @@ class VNOJContestFormat(DefaultContestFormat):
                      self.best_solution_state(format_data[prefix + 'points'], contest_problem.points))
 
             points = floatformat(format_data[prefix + 'points'], -self.contest.points_precision)
-            time = nice_repr(timedelta(seconds=format_data[prefix + 'time']), 'noday')
+            time = nice_repr(timedelta(seconds=format_data[prefix + 'time']), 'noday') if self.uses_time else ''
             pending = format_html(' <small style="color:black;">[{pending}]</small>',
                                   pending=floatformat(format_data['pending'])) if has_pending else ''
 
             if has_pending:
-                time = '?'
+                time = '?' if self.uses_time else ''
                 # hide penalty if there are pending submissions
                 penalty = ''
 
@@ -284,31 +283,34 @@ class VNOJContestFormat(DefaultContestFormat):
             url=reverse('contest_all_user_submissions',
                         args=[self.contest.key, participation.user.user.username]),
             points=floatformat(points, -self.contest.points_precision),
-            cumtime=nice_repr(timedelta(seconds=cumtime), 'noday'),
+            cumtime=nice_repr(timedelta(seconds=cumtime), 'noday') if self.uses_time else '',
         )
 
     def get_short_form_display(self):
         yield _('The maximum score submission for each problem will be used.')
 
-        penalty = self.config['penalty']
-        if penalty:
-            yield ngettext(
-                'Each submission before the first maximum score submission will incur a **penalty of %d minute**.',
-                'Each submission before the first maximum score submission will incur a **penalty of %d minutes**.',
-                penalty,
-            ) % penalty
-            if self.config['LSO']:
-                yield _('Ties will be broken by the time of the last score altering submission (including penalty).')
-            else:
-                yield _('Ties will be broken by the sum of the last score altering submission time on problems with '
-                        'a non-zero score (including penalty), followed by the time of the last score altering '
-                        'submission.')
+        if not self.uses_time:
+            yield _('Ties by score will **not** be broken.')
         else:
-            if self.config['LSO']:
+            penalty = self.config['penalty']
+            if penalty:
+                yield ngettext(
+                    'Each submission before the first maximum score submission will incur a **penalty of %d minute**.',
+                    'Each submission before the first maximum score submission will incur a **penalty of %d minutes**.',
+                    penalty,
+                ) % penalty
+            if self.config['LSO'] and penalty:
+                yield _('Ties will be broken by the time of the last score altering submission (including penalty).')
+            elif self.config['LSO']:
                 yield _('Ties will be broken by the time of the last score altering submission.')
+            elif penalty:
+                yield _('Ties will be broken by the sum of the last score altering submission time on problems with '
+                        'a non-zero score (including penalty).')
             else:
                 yield _('Ties will be broken by the sum of the last score altering submission time on problems with '
-                        'a non-zero score, followed by the time of the last score altering submission.')
+                        'a non-zero score.')
+            if self.config['secondary_tiebreaker']:
+                yield _('If still tied, the earlier last score altering submission time wins before penalties.')
 
         if self.contest.frozen_last_minutes:
             yield ngettext(
