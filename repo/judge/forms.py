@@ -1071,7 +1071,7 @@ class ContestFormatForm(ModelForm):
 
         previous_format = self.instance.format_name
         previous_config = self.original_format_config
-        if previous_format not in ('vnoj', 'atcoder') or not isinstance(previous_config, dict):
+        if previous_format != 'vnoj' or not isinstance(previous_config, dict):
             previous_config = {}
         defaults = VNOJContestFormat.config_defaults
         penalty = previous_config.get('penalty', defaults['penalty'])
