@@ -710,6 +710,12 @@ try:
 except IOError:
     pass
 
+# Only the bridged service receives these variables in the optional DB overlay.
+# Apply them after local_settings has defined the database host and schema.
+if 'BRIDGED_DATABASE_USER' in os.environ or 'BRIDGED_DATABASE_PASSWORD' in os.environ:
+    DATABASES['default'].update(USER=os.environ['BRIDGED_DATABASE_USER'],
+                                PASSWORD=os.environ['BRIDGED_DATABASE_PASSWORD'])
+
 # Retire the contest newsletter on installations with older local settings.
 INSTALLED_APPS = tuple(app for app in INSTALLED_APPS if app.partition('.')[0] != 'newsletter')
 
