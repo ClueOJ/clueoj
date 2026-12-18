@@ -109,6 +109,13 @@ class JudgeHandler(ZlibPacketHandler):
         if self._no_response_job:
             self._no_response_job.cancel()
             self._no_response_job = None
+
+        # Keep a usable session so the disconnect can finish even when the DB is at capacity.
+        connection = db.connections['default']
+        if (connection.connection is not None and not connection.in_atomic_block
+                and not connection.is_usable()):
+            connection.close()
+
         if self._working:
             logger.error('Judge %s disconnected while handling submission %s', self.name, self._working)
         if getattr(self, '_remote_preparing', False):

@@ -1,7 +1,7 @@
 import json
 import unittest
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from judge.bridge.judge_handler import JudgeHandler
 from judge.judgeapi import _recv_exact
@@ -28,8 +28,51 @@ class JudgeHandlerTestCase(unittest.TestCase):
         handler.close = Mock()
         handler._working = False
         handler._no_response_job = None
+        handler._stop_ping = Mock()
         handler.name = 'test-judge'
+        handler.client_address = ('127.0.0.1', 1)
+        handler.judge_address = None
+        handler.judges = Mock()
+        handler._disconnected = Mock()
         return handler
+
+    def test_disconnect_closes_dead_session_before_remote_retry(self):
+        handler = self.make_handler()
+        handler._remote_preparing = True
+        connection = Mock(connection=object(), in_atomic_block=False)
+        connection.is_usable.return_value = False
+        operations = Mock()
+        operations.attach_mock(connection.close, 'close')
+        handler._retry_remote_submission = operations.retry
+        with patch('judge.bridge.judge_handler.db.connections', {'default': connection}):
+            handler.on_disconnect()
+
+        connection.is_usable.assert_called_once_with()
+        self.assertEqual(operations.mock_calls, [call.close(), call.retry(disconnected=True)])
+        handler._disconnected.assert_called_once_with()
+
+    def test_disconnect_keeps_healthy_session_for_callback(self):
+        handler = self.make_handler()
+        connection = Mock(connection=object(), in_atomic_block=False)
+        connection.is_usable.return_value = True
+        with patch('judge.bridge.judge_handler.db.connections', {'default': connection}):
+            handler.on_disconnect()
+
+        connection.is_usable.assert_called_once_with()
+        connection.close.assert_not_called()
+        handler._disconnected.assert_called_once_with()
+
+    def test_disconnect_skips_health_check_without_an_idle_session(self):
+        for session, in_atomic_block in ((None, False), (object(), True)):
+            with self.subTest(has_session=session is not None, in_atomic_block=in_atomic_block):
+                handler = self.make_handler()
+                connection = Mock(connection=session, in_atomic_block=in_atomic_block)
+                with patch('judge.bridge.judge_handler.db.connections', {'default': connection}):
+                    handler.on_disconnect()
+
+                connection.is_usable.assert_not_called()
+                connection.close.assert_not_called()
+                handler._disconnected.assert_called_once_with()
 
     @patch('judge.bridge.judge_handler.threading.Timer')
     def test_scoring_policy_is_optional_metadata_for_legacy_judges(self, timer):
