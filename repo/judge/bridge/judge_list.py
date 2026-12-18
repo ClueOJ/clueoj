@@ -3,6 +3,8 @@ from collections import namedtuple
 from random import random
 from threading import RLock
 
+from django.db import connections
+
 from judge.judge_priority import PRIORITY_COUNT, REJUDGE_PRIORITY, SELECTED_CONTEST_PRIORITY
 
 try:
@@ -13,6 +15,14 @@ except ImportError:
 logger = logging.getLogger('judge.bridge')
 
 PriorityMarker = namedtuple('PriorityMarker', 'priority')
+
+
+def retry_in_thread(judges):
+    # Only the timer owns its thread. Inline callers manage their own transactions.
+    try:
+        judges.retry_queued()
+    finally:
+        connections.close_all()
 
 
 class InvalidSubmission(Exception):

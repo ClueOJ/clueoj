@@ -617,6 +617,8 @@ ENABLE_FTS = False
 # Bridged configuration
 BRIDGED_JUDGE_ADDRESS = [('0.0.0.0', 9999)]
 BRIDGED_JUDGE_PROXIES = None
+# Allow overlap during a full reconnect of the 28-judge cluster.
+BRIDGED_MAX_JUDGE_CONNECTIONS = int(os.environ.get('BRIDGED_MAX_JUDGE_CONNECTIONS', '56'))
 BRIDGED_DJANGO_ADDRESS = [('0.0.0.0', 9998)]
 BRIDGED_DJANGO_CONNECT = None
 BRIDGED_DJANGO_TIMEOUT = 15

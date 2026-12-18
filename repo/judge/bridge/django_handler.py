@@ -75,4 +75,4 @@ class DjangoHandler(ZlibPacketHandler):
         logger.error('Malformed packet: %s', packet)
 
     def on_cleanup(self):
-        db.connection.close()
+        db.connections.close_all()
