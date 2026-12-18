@@ -40,14 +40,18 @@ class Disconnect(Exception):
 class RequestHandlerMeta(type):
     def __call__(cls, *args, **kwargs):
         handler = super().__call__(*args, **kwargs)
-        handler.on_connect()
         try:
-            handler.handle()
-        except BaseException:
-            logger.exception('Error in base packet handling')
-            raise
+            handler.on_connect()
+            try:
+                handler.handle()
+            except BaseException:
+                logger.exception('Error in base packet handling')
+                raise
+            finally:
+                handler.on_disconnect()
         finally:
-            handler.on_disconnect()
+            # Disconnect callbacks can still use the ORM in this request thread.
+            handler.on_cleanup()
 
 
 class ZlibPacketHandler(metaclass=RequestHandlerMeta):
@@ -194,8 +198,6 @@ class ZlibPacketHandler(metaclass=RequestHandlerMeta):
             if e.__class__.__name__ == 'cancel_wait_ex':
                 return
             raise
-        finally:
-            self.on_cleanup()
 
     def send(self, data):
         compressed = zlib.compress(data.encode('utf-8'))

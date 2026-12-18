@@ -4,6 +4,7 @@ import threading
 from functools import partial
 
 from django.conf import settings
+from django.db import connections
 
 from judge.bridge.django_handler import DjangoHandler
 from judge.bridge.judge_handler import JudgeHandler
@@ -26,9 +27,12 @@ def judge_daemon():
     for submission_id in Submission.objects.filter(status__in=Submission.IN_PROGRESS_GRADING_STATUS) \
             .values_list('id', flat=True):
         record_terminal_update(submission_id, status='IE', result='IE', error=None)
+    # This thread waits for shutdown and won't use the ORM again.
+    connections.close_all()
     judges = JudgeList()
 
-    judge_server = Server(settings.BRIDGED_JUDGE_ADDRESS, partial(JudgeHandler, judges=judges))
+    judge_server = Server(settings.BRIDGED_JUDGE_ADDRESS, partial(JudgeHandler, judges=judges),
+                          max_connections=settings.BRIDGED_MAX_JUDGE_CONNECTIONS)
     django_server = Server(settings.BRIDGED_DJANGO_ADDRESS, partial(DjangoHandler, judges=judges))
 
     threading.Thread(target=django_server.serve_forever).start()

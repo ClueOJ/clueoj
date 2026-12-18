@@ -1,0 +1,7 @@
+# Optional overlay. Provision a dedicated MariaDB account with MAX_USER_CONNECTIONS
+# before enabling it. Supply these variables via Compose --env-file, never site.env.
+services:
+  bridged:
+    environment:
+      BRIDGED_DATABASE_USER: ${BRIDGED_DATABASE_USER:?Dedicated Bridge database user required}
+      BRIDGED_DATABASE_PASSWORD: ${BRIDGED_DATABASE_PASSWORD:?Bridge database password required}

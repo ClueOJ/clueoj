@@ -15,7 +15,7 @@ from django.utils import timezone
 
 from judge import event_poster as event
 from judge.bridge.base_handler import ZlibPacketHandler, proxy_list
-from judge.bridge.judge_list import DeferredSubmission, InvalidSubmission
+from judge.bridge.judge_list import DeferredSubmission, InvalidSubmission, retry_in_thread
 from judge.caching import finished_submission
 from judge.models import Judge, Language, LanguageLimit, Problem, Profile, \
     RuntimeVersion, Submission, SubmissionTestCase
@@ -109,6 +109,13 @@ class JudgeHandler(ZlibPacketHandler):
         if self._no_response_job:
             self._no_response_job.cancel()
             self._no_response_job = None
+
+        # Keep a usable session so the disconnect can finish even when the DB is at capacity.
+        connection = db.connections['default']
+        if (connection.connection is not None and not connection.in_atomic_block
+                and not connection.is_usable()):
+            connection.close()
+
         if self._working:
             logger.error('Judge %s disconnected while handling submission %s', self.name, self._working)
         if getattr(self, '_remote_preparing', False):
@@ -184,9 +191,9 @@ class JudgeHandler(ZlibPacketHandler):
     def _update_ping(self):
         try:
             Judge.objects.filter(name=self.name).update(ping=self.latency, load=self.load)
-        except Exception as e:
-            # What can I do? I don't want to tie this to MySQL.
-            if e.__class__.__name__ == 'OperationalError' and e.__module__ == '_mysql_exceptions' and e.args[0] == 2006:
+        except db.DatabaseError:
+            logger.warning('Could not update ping for judge %s', self.name, exc_info=True)
+            if not db.connection.in_atomic_block:
                 db.connection.close()
 
     def send(self, data):
@@ -531,7 +538,7 @@ class JudgeHandler(ZlibPacketHandler):
                         self.judges.judges.discard(self)
                 self.judges.defer(self, submission_id, token)
                 if not disconnected:
-                    timer = threading.Timer(settings.REMOTE_DATA_RETRY_SECONDS, self.judges.retry_queued)
+                    timer = threading.Timer(settings.REMOTE_DATA_RETRY_SECONDS, retry_in_thread, args=(self.judges,))
                     timer.daemon = True
                     timer.start()
 
@@ -1016,4 +1023,4 @@ class JudgeHandler(ZlibPacketHandler):
             })
 
     def on_cleanup(self):
-        db.connection.close()
+        db.connections.close_all()

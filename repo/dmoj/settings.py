@@ -617,6 +617,8 @@ ENABLE_FTS = False
 # Bridged configuration
 BRIDGED_JUDGE_ADDRESS = [('0.0.0.0', 9999)]
 BRIDGED_JUDGE_PROXIES = None
+# Allow overlap during a full reconnect of the 28-judge cluster.
+BRIDGED_MAX_JUDGE_CONNECTIONS = int(os.environ.get('BRIDGED_MAX_JUDGE_CONNECTIONS', '56'))
 BRIDGED_DJANGO_ADDRESS = [('0.0.0.0', 9998)]
 BRIDGED_DJANGO_CONNECT = None
 BRIDGED_DJANGO_TIMEOUT = 15
@@ -707,6 +709,12 @@ try:
         exec(f.read(), globals())
 except IOError:
     pass
+
+# Only the bridged service receives these variables in the optional DB overlay.
+# Apply them after local_settings has defined the database host and schema.
+if 'BRIDGED_DATABASE_USER' in os.environ or 'BRIDGED_DATABASE_PASSWORD' in os.environ:
+    DATABASES['default'].update(USER=os.environ['BRIDGED_DATABASE_USER'],
+                                PASSWORD=os.environ['BRIDGED_DATABASE_PASSWORD'])
 
 # Retire the contest newsletter on installations with older local settings.
 INSTALLED_APPS = tuple(app for app in INSTALLED_APPS if app.partition('.')[0] != 'newsletter')

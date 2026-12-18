@@ -1,8 +1,11 @@
+import threading
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from judge.bridge.base_handler import Disconnect, ZlibPacketHandler
-from judge.bridge.judge_list import InvalidSubmission, JudgeList
+from judge.bridge.django_handler import DjangoHandler
+from judge.bridge.judge_list import InvalidSubmission, JudgeList, retry_in_thread
+from judge.bridge.server import Server
 
 
 class ZlibPacketHandlerTestCase(unittest.TestCase):
@@ -155,3 +158,93 @@ class JudgeListTestCase(unittest.TestCase):
 
         idle.submit.assert_called_once_with(44, 'priority', 'PY3', 'source')
         self.assertEqual(set(judges.node_map), {42, 43})
+
+
+class BridgeLifecycleTests(unittest.TestCase):
+    def run_handler(self, failure=None):
+        events = self.events = []
+
+        def step(name):
+            events.append(name)
+            if failure == name:
+                raise RuntimeError(name)
+
+        class Handler(DjangoHandler):
+            def on_connect(self):
+                step('connect')
+
+            def read_size(self):
+                step('read')
+                raise Disconnect()
+
+            def on_disconnect(self):
+                step('disconnect')
+
+        with patch('judge.bridge.django_handler.db.connections.close_all', side_effect=lambda: step('close')):
+            Handler(Mock(), ('127.0.0.1', 1), Mock(), Mock())
+
+    def test_cleanup_follows_disconnect(self):
+        self.run_handler()
+        self.assertEqual(self.events, ['connect', 'read', 'disconnect', 'close'])
+
+    def test_cleanup_after_disconnect_failure(self):
+        with self.assertRaisesRegex(RuntimeError, 'disconnect'):
+            self.run_handler('disconnect')
+        self.assertEqual(self.events, ['connect', 'read', 'disconnect', 'close'])
+
+    def test_cleanup_after_connect_failure(self):
+        with self.assertRaisesRegex(RuntimeError, 'connect'):
+            self.run_handler('connect')
+        self.assertEqual(self.events, ['connect', 'close'])
+
+    def test_cleanup_after_packet_failure(self):
+        with self.assertLogs('judge.bridge', level='ERROR'), self.assertRaisesRegex(RuntimeError, 'read'):
+            self.run_handler('read')
+        self.assertEqual(self.events, ['connect', 'read', 'disconnect', 'close'])
+
+    @patch('judge.bridge.judge_list.connections.close_all')
+    def test_retry_timer_closes_connections_even_on_error(self, close):
+        judges = Mock()
+        judges.retry_queued.side_effect = [None, RuntimeError('retry')]
+        retry_in_thread(judges)
+        with self.assertRaisesRegex(RuntimeError, 'retry'):
+            retry_in_thread(judges)
+        self.assertEqual(close.call_count, 2)
+
+
+class JudgeConnectionLimitTests(unittest.TestCase):
+    def test_shared_limit_rejects_excess_and_recovers(self):
+        entered, release = threading.Event(), threading.Event()
+
+        def handle(*args):
+            entered.set()
+            release.wait(5)
+
+        listeners = Server([('127.0.0.1', 0)] * 2, handle, max_connections=1).servers
+        for listener in listeners:
+            self.addCleanup(listener.server_close)
+        self.addCleanup(release.set)
+        first, second = listeners
+        first.process_request(Mock(), ('127.0.0.1', 1))
+        self.assertTrue(entered.wait(2))
+        excess = Mock()
+        with self.assertLogs('judge.bridge', level='WARNING'):
+            second.process_request(excess, ('127.0.0.1', 2))
+        excess.close.assert_called_once_with()
+        release.set()
+        first.server_close()
+        entered.clear()
+        second.process_request(Mock(), ('127.0.0.1', 3))
+        self.assertTrue(entered.wait(2))
+
+    def test_failed_thread_start_returns_slot(self):
+        listener, = Server([('127.0.0.1', 0)], Mock(), max_connections=1).servers
+        self.addCleanup(listener.server_close)
+        with patch('socketserver.threading.Thread', side_effect=RuntimeError('start')), self.assertRaises(RuntimeError):
+            listener.process_request(Mock(), ('127.0.0.1', 1))
+        self.assertTrue(listener.slots.acquire(blocking=False))
+        listener.slots.release()
+
+    def test_invalid_limit_rejected_before_listening(self):
+        with self.assertRaises(ValueError):
+            Server([], Mock(), max_connections=0)

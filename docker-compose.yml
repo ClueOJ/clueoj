@@ -101,6 +101,8 @@ services:
       - ./repo/:/site/
     working_dir: /site/
     env_file: [environment/mysql.env, environment/site.env]
+    environment:
+      BRIDGED_MAX_JUDGE_CONNECTIONS: ${BRIDGED_MAX_JUDGE_CONNECTIONS:-56}
     networks: [site, nginx, db]
     depends_on: [base, db, redis]
     ports:
