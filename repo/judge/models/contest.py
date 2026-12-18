@@ -626,6 +626,10 @@ class Contest(models.Model):
                 check=~Q(format_name='voi'),
                 name='contest_format_not_voi',
             ),
+            models.CheckConstraint(
+                check=~Q(format_name='atcoder'),
+                name='contest_format_not_atcoder',
+            ),
         ]
         permissions = (
             ('see_private_contest', _('See private contests')),

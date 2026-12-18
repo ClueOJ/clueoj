@@ -16,7 +16,7 @@ class VNOJContestFormatFormTests(TestCase):
         now = timezone.now()
         cls.contest = create_contest(
             'vnoj_format_test', authors=(user.username,), start_time=now, end_time=now + timedelta(hours=2),
-            format_name='atcoder', format_config={'penalty': 10},
+            format_name='icpc', format_config={'penalty': 10},
         )
         cls.user = user
 
@@ -29,7 +29,8 @@ class VNOJContestFormatFormTests(TestCase):
         form, = html.fromstring(response.content).xpath('//form[.//*[@name="format_name"]]')
         clueoj_option, = form.xpath('.//select[@name="format_name"]/option[@value="vnoj"]')
         self.assertEqual(clueoj_option.text_content(), 'ClueOJ')
-        self.assertEqual(form.fields['vnoj_penalty'], str(self.contest.format_config['penalty']))
+        initial_penalty = self.contest.format_config['penalty'] if self.contest.format_name == 'vnoj' else 5
+        self.assertEqual(form.fields['vnoj_penalty'], str(initial_penalty))
         self.assertEqual(len(form.xpath('.//*[@class="contest-option-help"]/summary')), 4)
         reference, = form.xpath('.//details[@class="contest-format-reference"]')
         self.assertNotIn('open', reference.attrib)
@@ -91,7 +92,7 @@ class VNOJContestFormatFormTests(TestCase):
         form = response.context_data['adminform'].form
         self.assertEqual(form.errors.as_data()['format_config'][0].code, 'clueoj_json_read_only')
         self.contest.refresh_from_db()
-        self.assertEqual(self.contest.format_name, 'atcoder')
+        self.assertEqual(self.contest.format_name, 'icpc')
         self.assertEqual(self.contest.format_config, {'penalty': 10})
         rescore.assert_not_called()
 
@@ -127,7 +128,7 @@ class VNOJContestFormatFormTests(TestCase):
         response = self.client.post(url, data)
         self.assertEqual(response.context_data['form'].errors.as_data()['vnoj_penalty'][0].code, 'min_value')
 
-        data['format_name'] = 'atcoder'
+        data['format_name'] = 'icpc'
         response = self.client.post(url, data)
         self.assertRedirects(response, self.contest.get_absolute_url(), fetch_redirect_response=False)
         self.contest.refresh_from_db()
