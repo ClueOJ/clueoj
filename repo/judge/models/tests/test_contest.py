@@ -766,6 +766,7 @@ class ContestTestCase(CommonDataMixin, TestCase):
             start_time=_now,
             end_time=_now - timezone.timedelta(days=1),
             problem_label_script='invalid',
+            format_name='default',
             format_config={'invalid': 'invalid'},
         )
         with self.assertRaisesRegex(ValidationError, 'ended before it starts'):
