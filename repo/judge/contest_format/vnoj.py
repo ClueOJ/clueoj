@@ -47,6 +47,7 @@ GROUP BY cp.id
 @register_contest_format('vnoj')
 class VNOJContestFormat(DefaultContestFormat):
     name = gettext_lazy('ClueOJ')
+    supports_scoreboard_freeze = True
     config_defaults = {'penalty': 5, 'LSO': False, 'score_only': False, 'secondary_tiebreaker': True}
 
     @classmethod
@@ -143,7 +144,7 @@ class VNOJContestFormat(DefaultContestFormat):
         participation.tiebreaker = actual_info.tiebreaker
         format_data = actual_info.format_data
 
-        if participation.contest.frozen_last_minutes != 0:
+        if self.supports_scoreboard_freeze and participation.contest.frozen_last_minutes != 0:
             frozen_info = self.calculate_participation_info(participation, frozen=True)
             participation.frozen_cumtime = frozen_info.cumtime
             participation.frozen_score = frozen_info.score
@@ -175,8 +176,8 @@ class VNOJContestFormat(DefaultContestFormat):
             for participation in participations:
                 format_data = (participation.format_data or {}).get(problem_id)
                 if format_data:
-                    has_pending = bool(format_data.get('pending', 0))
-                    prefix = 'frozen_' if frozen and has_pending else ''
+                    frozen_cell = frozen and self.supports_scoreboard_freeze and format_data.get('pending')
+                    prefix = 'frozen_' if frozen_cell else ''
                     points = format_data[prefix + 'points']
                     time = format_data[prefix + 'time']
 
@@ -198,12 +199,12 @@ class VNOJContestFormat(DefaultContestFormat):
             url = reverse('contest_user_submissions',
                           args=[self.contest.key, participation.user.user.username, contest_problem.problem.code])
 
-            if not frozen:
-                # Fast path for non-frozen contests
+            if not (frozen and self.supports_scoreboard_freeze):
+                penalty_count = format_data.get('penalty', 0)
                 penalty = format_html(
                     '<small style="color:red"> ({penalty})</small>',
-                    penalty=floatformat(format_data['penalty']),
-                ) if self.uses_time and format_data['penalty'] else ''
+                    penalty=floatformat(penalty_count),
+                ) if self.uses_time and penalty_count else ''
 
                 state = (('pretest-' if self.contest.run_pretests_only and contest_problem.is_pretested else '') +
                          ('first-solve ' if first_solved else '') +
@@ -272,7 +273,7 @@ class VNOJContestFormat(DefaultContestFormat):
             return mark_safe('<td></td>')
 
     def display_participation_result(self, participation, frozen=False):
-        if frozen:
+        if frozen and self.supports_scoreboard_freeze:
             points = participation.frozen_score
             cumtime = participation.frozen_cumtime
         else:

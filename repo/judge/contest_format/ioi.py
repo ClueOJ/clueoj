@@ -1,17 +1,29 @@
+from django.core.exceptions import ValidationError
 from django.utils.translation import gettext as _, gettext_lazy, ngettext
 
-from judge.contest_format.legacy_ioi import LegacyIOIContestFormat
 from judge.contest_format.registry import register_contest_format
+from judge.contest_format.vnoj import ParticipationInfo, VNOJContestFormat
 from judge.timezone import from_database_time
 
 
 @register_contest_format('ioi16')
-class IOIContestFormat(LegacyIOIContestFormat):
+class IOIContestFormat(VNOJContestFormat):
     name = gettext_lazy('IOI')
+    supports_scoreboard_freeze = False
     config_defaults = {'cumtime': False}
     """
         cumtime: Specify True if time penalties are to be computed. Defaults to False.
     """
+
+    @classmethod
+    def validate(cls, config):
+        if config is not None and not isinstance(config, dict):
+            raise ValidationError('IOI-styled contest expects no config or dict as config')
+        super().validate(config)
+
+    @property
+    def uses_time(self):
+        return self.config['cumtime']
 
     @property
     def has_hidden_subtasks(self):
@@ -39,7 +51,7 @@ class IOIContestFormat(LegacyIOIContestFormat):
         from judge.contest_format.batch_results import contest_batch_results
         return contest_batch_results(participation)
 
-    def update_participation(self, participation):
+    def calculate_participation_info(self, participation, frozen=False) -> ParticipationInfo:
         cumtime = 0
         score = 0
         format_data = {}
@@ -49,29 +61,26 @@ class IOIContestFormat(LegacyIOIContestFormat):
         for problem_id, problem_points, time, subtask, subtask_points, subtask_total in self.get_results_by_subtask(participation, False):
             problem_id = str(problem_id)
             time = from_database_time(time)
-            if self.config['cumtime']:
-                dt = (time - participation.start).total_seconds()
-            else:
-                dt = 0
+            elapsed = (time - participation.start).total_seconds() if self.uses_time else 0
 
             if format_data.get(problem_id) is None:
                 format_data[problem_id] = {'points': 0, 'time': 0}
             if (subtask not in hidden_subtasks.get(problem_id, set())):
                 format_data[problem_id]['points'] += subtask_points
-                format_data[problem_id]['time'] = max(dt, format_data[problem_id]['time'])
+                format_data[problem_id]['time'] = max(elapsed, format_data[problem_id]['time'])
 
         for problem_data in format_data.values():
-            penalty = problem_data['time']
             points = problem_data['points']
-            if self.config['cumtime'] and points:
-                cumtime += penalty
+            if self.uses_time and points:
+                cumtime += problem_data['time']
             score += points
 
-        participation.cumtime = max(cumtime, 0)
-        participation.score = round(score, self.contest.points_precision)
-        participation.tiebreaker = 0
-        participation.format_data = format_data
-        participation.save()
+        return ParticipationInfo(
+            cumtime=max(cumtime, 0),
+            score=round(score, self.contest.points_precision),
+            tiebreaker=0,
+            format_data=format_data,
+        )
 
     def get_short_form_display(self):
         yield _('The maximum score for each problem batch will be used.')

@@ -1,3 +1,4 @@
+from datetime import timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -207,6 +208,35 @@ class BatchScoringTests(CommonDataMixin, TestCase):
         self.assertEqual(rows[0][2].replace(tzinfo=None), first.date.replace(tzinfo=None))
         format.update_participation(self.participation)
         self.assertEqual(self.participation.score, 20)
+
+    def test_ioi_timed_scoreboard_keeps_existing_problem_data_and_ignores_time_freeze(self):
+        self.add_batch()
+        sub = self.submission([[(10, 10), (10, 10)]])
+        Submission.objects.filter(pk=sub.pk).update(date=self.participation.start + timedelta(seconds=55))
+        self.contest.format_name = 'ioi16'
+        self.contest.format_config = {'cumtime': True}
+        self.contest.frozen_last_minutes = 10
+        self.contest.save()
+        self.participation.contest = self.contest
+
+        contest_format = self.contest.format
+        self.participation.recompute_results()
+        self.participation.refresh_from_db()
+        self.assertEqual(self.participation.score, 200)
+        self.assertEqual(self.participation.cumtime, 55)
+        self.assertEqual(self.participation.tiebreaker, 0)
+        self.assertEqual(self.participation.frozen_score, 0)
+        self.assertEqual(self.participation.format_data, {str(self.cp.pk): {'points': 200, 'time': 55}})
+
+        first_solves, total_ac = contest_format.get_first_solves_and_total_ac([self.cp], [self.participation])
+        self.assertEqual(first_solves, {str(self.cp.pk): self.participation.pk})
+        self.assertEqual(total_ac, {str(self.cp.pk): 1})
+        cell = contest_format.display_user_problem(self.participation, self.cp, first_solves, frozen=True)
+        self.assertIn('first-solve', cell)
+        self.assertIn('>200<', cell)
+        self.assertIn('solving-time">00:00:55', cell)
+        self.assertNotIn('<small', cell)
+        self.assertIn('>200<', contest_format.display_participation_result(self.participation, frozen=True))
 
     def test_ioi_respects_no_partial_setting(self):
         self.add_batch()
