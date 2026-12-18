@@ -9,6 +9,7 @@ from django.conf import settings
 from django.core.cache import cache
 from django.core.exceptions import ImproperlyConfigured
 from django.core.files.storage import default_storage
+from django.db import transaction
 from django.utils.translation import gettext as _
 from moss import MOSS
 
@@ -26,6 +27,14 @@ def contest_ranking_revision(contest_key):
 
 def invalidate_contest_ranking(contest_key):
     cache.set('contest_ranking_revision_' + contest_key, uuid4().hex, timeout=None)
+
+
+def schedule_contest_rescore(contest):
+    def rescore():
+        invalidate_contest_ranking(contest.key)
+        rescore_contest.delay(contest_id=contest.pk)
+
+    transaction.on_commit(rescore)
 
 
 @shared_task(bind=True)

@@ -1,0 +1,64 @@
+.contest-option-control {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.contest-option-help summary {
+    display: inline-grid;
+    place-items: center;
+    box-sizing: border-box;
+    width: 13px;
+    height: 13px;
+    border: 1px solid currentColor;
+    border-radius: 50%;
+    cursor: pointer;
+    font-family: Georgia, serif;
+    font-size: 10px;
+    font-weight: bold;
+    line-height: 1;
+}
+
+.contest-option-help span {
+    display: block;
+    max-width: 33rem;
+    margin-top: 0.3rem;
+}
+
+.contest-format-reference {
+    margin: 0.4rem 0;
+}
+
+.contest-format-reference summary {
+    display: inline-block;
+    cursor: pointer;
+}
+
+.contest-format-reference summary span {
+    text-decoration: underline;
+    text-underline-offset: 0.12em;
+}
+
+.contest-format-reference-table {
+    max-width: min(65rem, 72vw);
+    overflow-x: auto;
+}
+
+.contest-format-reference table {
+    width: 100%;
+    border-collapse: collapse;
+}
+
+.contest-format-reference table th,
+.contest-format-reference table td {
+    width: auto;
+    max-width: none;
+    padding: 0.45rem 0.65rem;
+    border: 1px solid rgba(128, 128, 128, 0.4);
+    text-align: left;
+    vertical-align: top;
+}
+
+.contest-format-reference thead th {
+    background: rgba(128, 128, 128, 0.1);
+}

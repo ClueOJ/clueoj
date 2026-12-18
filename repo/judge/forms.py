@@ -16,12 +16,16 @@ from django.forms import BooleanField, CharField, ChoiceField, DateInput, Form, 
     formset_factory, inlineformset_factory
 from django.forms.widgets import DateTimeInput
 from django.template.defaultfilters import filesizeformat
+from django.template.loader import get_template
 from django.urls import reverse, reverse_lazy
 from django.utils import timezone
+from django.utils.html import format_html
+from django.utils.safestring import mark_safe
 from django.utils.text import format_lazy
 from django.utils.translation import gettext_lazy as _, ngettext_lazy
 
 from django_ace import AceWidget
+from judge.contest_format.vnoj import VNOJContestFormat
 from judge.models import BlogPost, Contest, ContestAnnouncement, ContestProblem, Language, LanguageLimit, \
     ExamCategory, ExamHostLocation, ExamProvince, ExamTag, Organization, Problem, Profile, Solution, Submission, \
     WebAuthnCredential
@@ -964,7 +968,192 @@ class BlogPostForm(ModelForm):
         }
 
 
-class ContestForm(ModelForm):
+class ContestOptionHelp:
+    def __init__(self, explanation, attrs=None):
+        super().__init__(attrs)
+        self.explanation = explanation
+
+    def render(self, name, value, attrs=None, renderer=None):
+        control = super().render(name, value, attrs, renderer)
+        return format_html(
+            '<div class="contest-option-control">{}'
+            '<details class="contest-option-help"><summary aria-label="{}">i</summary><span>{}</span></details></div>',
+            control, _('How this option works'), self.explanation,
+        )
+
+
+class ContestOptionCheckbox(ContestOptionHelp, forms.CheckboxInput):
+    def render(self, name, value, attrs=None, renderer=None):
+        # Distinguish an unchecked box from a request using an older form.
+        return format_html(
+            '<input type="hidden" name="{}" value="false">{}',
+            name, super().render(name, value, attrs, renderer),
+        )
+
+
+class ContestOptionNumberInput(ContestOptionHelp, forms.NumberInput):
+    pass
+
+
+class ContestFormatSelect(forms.Select):
+    def __init__(self, help_text, attrs=None, choices=()):
+        super().__init__(attrs, choices)
+        self.help_text = help_text
+
+    def render(self, name, value, attrs=None, renderer=None):
+        attrs = (attrs or {}).copy()
+        help_id = None
+        if attrs.get('id'):
+            help_id = attrs['id'] + '_helptext'
+            attrs['aria-describedby'] = ' '.join(filter(None, (attrs.get('aria-describedby'), help_id)))
+        return mark_safe(get_template('widgets/contest_format_select.html').render({
+            'select_widget': super().render(name, value, attrs, renderer),
+            'help_text': self.help_text,
+            'help_id': help_id,
+        }))
+
+
+class ContestFormatForm(ModelForm):
+    vnoj_score_only = forms.BooleanField(
+        label=_('Tie on equal scores'), required=False,
+        widget=ContestOptionCheckbox(
+            _('Contestants with the same total score share the same rank. Time and penalties are ignored.'),
+            attrs={'data-vnoj-setting': 'score-only'},
+        ),
+    )
+    vnoj_lso = forms.BooleanField(
+        label=_('Last submission only'), required=False,
+        widget=ContestOptionCheckbox(
+            _('Use the latest time at which you first reached your best score on any problem. '
+              'Leave this off to add those times across problems. Penalties still apply.'),
+            attrs={'data-vnoj-setting': 'timed'},
+        ),
+    )
+    vnoj_penalty = forms.IntegerField(
+        label=_('Penalty (minutes)'), min_value=0, required=False,
+        widget=ContestOptionNumberInput(
+            _('Penalty minutes per counted submission before the first one that reaches your best score on a problem. '
+              'Enter 0 to disable the penalty.'),
+            attrs={'data-vnoj-setting': 'timed'},
+        ),
+    )
+    vnoj_secondary_tiebreaker = forms.BooleanField(
+        label=_('Secondary tiebreaker'), required=False,
+        widget=ContestOptionCheckbox(
+            _('If scores and times including penalties are tied, compare the latest time each contestant first '
+              'reached their best score on any problem. The earlier time ranks higher, before penalties.'),
+            attrs={'data-vnoj-setting': 'timed'},
+        ),
+    )
+    timed_vnoj_fields = ('vnoj_lso', 'vnoj_penalty', 'vnoj_secondary_tiebreaker')
+
+    class Media:
+        css = {'all': ('contest-format-settings.css',)}
+        js = ('contest-format-settings.js',)
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.original_format_config = self.instance.format_config
+        if 'format_name' in self.fields:
+            format_field = self.fields['format_name']
+            format_field.widget = ContestFormatSelect(
+                format_field.help_text, attrs=format_field.widget.attrs, choices=format_field.choices,
+            )
+            format_field.help_text = ''
+        if 'vnoj_penalty' not in self.fields:
+            return
+        if 'format_config' in self.fields:
+            config_field = self.fields['format_config']
+            config_field.help_text = format_lazy(
+                '{} {}', config_field.help_text,
+                _('For ClueOJ, edit the ranking settings using the dedicated fields above.'),
+            )
+
+        previous_format = self.instance.format_name
+        previous_config = self.original_format_config
+        if previous_format not in ('vnoj', 'atcoder') or not isinstance(previous_config, dict):
+            previous_config = {}
+        defaults = VNOJContestFormat.config_defaults
+        penalty = previous_config.get('penalty', defaults['penalty'])
+        self.initial['vnoj_penalty'] = (
+            int(penalty) if isinstance(penalty, int) and penalty >= 0 else defaults['penalty']
+        )
+        self.initial['vnoj_lso'] = previous_format == 'vnoj' and previous_config.get('LSO') is True
+        self.initial['vnoj_score_only'] = previous_format == 'vnoj' and previous_config.get('score_only') is True
+        self.initial['vnoj_secondary_tiebreaker'] = previous_config.get(
+            'secondary_tiebreaker', defaults['secondary_tiebreaker'],
+        ) is True
+
+        if self.is_bound:
+            is_vnoj = self.data.get(self.add_prefix('format_name')) == 'vnoj'
+            score_only_field = self.fields['vnoj_score_only']
+            score_only_field.disabled = not is_vnoj
+            score_only_name = self.add_prefix('vnoj_score_only')
+            score_only = self.initial['vnoj_score_only']
+            if score_only_name in self.data:
+                score_only = score_only_field.widget.value_from_datadict(self.data, self.files, score_only_name)
+            for field_name in self.timed_vnoj_fields:
+                self.fields[field_name].disabled = not is_vnoj or score_only
+
+    @property
+    def format_config_changed(self):
+        return self.instance.format_config != self.original_format_config
+
+    def clean(self):
+        cleaned_data = super().clean()
+        format_name = cleaned_data.get('format_name')
+        has_json_field = 'format_config' in self.fields
+        if format_name != 'vnoj':
+            if format_name and self.instance.format_name == 'vnoj' and not has_json_field:
+                self.instance.format_config = None
+            return cleaned_data
+
+        config = self.original_format_config
+        if has_json_field:
+            if 'format_config' not in cleaned_data:
+                return cleaned_data
+            posted_config = cleaned_data['format_config']
+            if json.dumps(posted_config, sort_keys=True) != json.dumps(config, sort_keys=True):
+                self.add_error('format_config', ValidationError(
+                    _('You cannot edit JSON directly for ClueOJ. Use the ranking fields above.'),
+                    code='clueoj_json_read_only',
+                ))
+                return cleaned_data
+
+        if not {'vnoj_score_only', *self.timed_vnoj_fields}.issubset(cleaned_data):
+            return cleaned_data
+
+        if self.instance.format_name != 'vnoj':
+            config = None
+        if config is not None and not isinstance(config, dict):
+            return cleaned_data
+
+        penalty = cleaned_data['vnoj_penalty']
+        lso = cleaned_data['vnoj_lso']
+        if self.add_prefix('vnoj_penalty') not in self.data and self.add_prefix('vnoj_lso') not in self.data:
+            lso = self.initial['vnoj_lso']
+        score_only = (
+            cleaned_data['vnoj_score_only'] if self.add_prefix('vnoj_score_only') in self.data
+            else self.initial['vnoj_score_only']
+        )
+        secondary_tiebreaker = (
+            cleaned_data['vnoj_secondary_tiebreaker'] if self.add_prefix('vnoj_secondary_tiebreaker') in self.data
+            else self.initial['vnoj_secondary_tiebreaker']
+        )
+        config = {
+            **(config or {}),
+            'penalty': self.initial['vnoj_penalty'] if penalty is None else penalty,
+            'LSO': lso,
+            'score_only': score_only,
+            'secondary_tiebreaker': secondary_tiebreaker,
+        }
+        self.instance.format_config = config
+        if has_json_field:
+            cleaned_data['format_config'] = config
+        return cleaned_data
+
+
+class ContestForm(ContestFormatForm):
     required_css_class = 'required'
 
     def __init__(self, *args, **kwargs):
@@ -1032,6 +1221,10 @@ class ContestForm(ModelForm):
             'offline_mode',
             'scoreboard_visibility',
             'format_name',
+            'vnoj_score_only',
+            'vnoj_lso',
+            'vnoj_penalty',
+            'vnoj_secondary_tiebreaker',
             'frozen_last_minutes',
             'description',
             'access_code',
