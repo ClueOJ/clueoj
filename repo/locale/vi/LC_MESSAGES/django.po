@@ -779,10 +779,6 @@ msgstr ""
 msgid "VNOJ"
 msgstr ""
 
-#: judge/contest_format/voi.py:143
-msgid "The first submission for each problem will be used."
-msgstr "Điểm của bài sẽ là điểm của lần nộp đầu tiên."
-
 #: judge/custom_translations.py:11
 #, python-format
 msgid ""
@@ -8442,6 +8438,9 @@ msgstr "Dung lượng"
 
 msgid "Last submission"
 msgstr "Lần nộp cuối"
+
+msgid "Last Submission"
+msgstr "Bài nộp cuối cùng"
 
 msgid "Eligible at"
 msgstr "Đủ điều kiện lúc"

@@ -648,10 +648,6 @@ msgstr ""
 msgid "VNOJ"
 msgstr ""
 
-#: judge/contest_format/voi.py:143
-msgid "The first submission for each problem will be used."
-msgstr ""
-
 #: judge/contest_format/vnoj.py:124
 msgid ""
 "The total time will be calculated using the last submission time and the "

@@ -117,7 +117,7 @@ IOI scores each submission's batch first, chooses the highest score for each
 batch across submissions, then adds those scores in contest units. It cannot
 combine passing individual tests from different submissions inside a min batch.
 Equal-score ties use the earliest submission time. Hidden subtasks remain
-excluded from the displayed participation score. Ultimate's batch result reader
+excluded from the displayed participation score. The Last Submission format
 uses the same summaries for its latest completed submission.
 
 Migration `0244_per_batch_scoring` copies each problem's old policy onto its
