@@ -16,7 +16,7 @@ from judge.utils.timedelta import nice_repr
 
 @register_contest_format('ultimate')
 class UltimateContestFormat(DefaultContestFormat):
-    name = gettext_lazy('Ultimate')
+    name = gettext_lazy('Last Submission')
     config_defaults = {'cumtime': False, 'last_score_altering': False, 'counted_submission': 1}
     """
         cumtime: Specify True if time penalties are to be computed. Defaults to False.

@@ -1,7 +1,8 @@
 from datetime import date, timedelta
 
 from django.core.exceptions import NON_FIELD_ERRORS, ValidationError
-from django.test import SimpleTestCase, TestCase, override_settings
+from django.db import IntegrityError, transaction
+from django.test import SimpleTestCase, TestCase, override_settings, skipUnlessDBFeature
 from django.urls import reverse
 from django.utils import timezone
 
@@ -208,6 +209,15 @@ class ContestTestCase(CommonDataMixin, TestCase):
 
     def setUp(self):
         self.users['normal'].profile.refresh_from_db()
+
+    @skipUnlessDBFeature('supports_table_check_constraints')
+    def test_database_rejects_retired_voi_format(self):
+        contest = create_contest(key='last_submission', format_name='ultimate')
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            Contest.objects.filter(pk=contest.pk).update(format_name='voi')
+
+        contest.refresh_from_db()
+        self.assertEqual(contest.format_name, 'ultimate')
 
     def test_basic_contest(self):
         self.assertTrue(self.basic_contest.show_scoreboard)

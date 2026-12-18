@@ -622,6 +622,10 @@ class Contest(models.Model):
                 check=Q(max_pending_submissions__isnull=True) | Q(max_pending_submissions__gte=1),
                 name='contest_pending_limit_positive',
             ),
+            models.CheckConstraint(
+                check=~Q(format_name='voi'),
+                name='contest_format_not_voi',
+            ),
         ]
         permissions = (
             ('see_private_contest', _('See private contests')),
