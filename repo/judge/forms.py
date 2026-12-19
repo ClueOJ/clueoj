@@ -892,10 +892,12 @@ class ContestCloneForm(Form):
 
 
 class ProposeContestProblemForm(ModelForm):
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, show_hidden_subtasks=True, **kwargs):
         self.org_pk = kwargs.pop('org_pk', None)
         self.organization = None
         super(ProposeContestProblemForm, self).__init__(*args, **kwargs)
+        if not show_hidden_subtasks:
+            self.fields.pop('hidden_subtasks', None)
 
         if self.org_pk is not None:
             self.organization = Organization.objects.filter(pk=self.org_pk).first()
@@ -931,9 +933,11 @@ class ProposeContestProblemFormSet(
         )):
     def __init__(self, *args, **kwargs):
         org_pk = kwargs.pop('org_pk', None)
-        form_kwargs = kwargs.pop('form_kwargs', {})
+        contest = kwargs.get('instance')
+        self.show_hidden_subtasks = contest is None or contest.pk is None
+        form_kwargs = kwargs.pop('form_kwargs', {}).copy()
+        form_kwargs['show_hidden_subtasks'] = self.show_hidden_subtasks
         if org_pk is not None:
-            form_kwargs = form_kwargs.copy()
             form_kwargs['org_pk'] = org_pk
         super(ProposeContestProblemFormSet, self).__init__(*args, form_kwargs=form_kwargs, **kwargs)
 
@@ -1160,6 +1164,8 @@ class ContestForm(ContestFormatForm):
         self.org_pk = org_pk = kwargs.pop('org_pk', None)
         self.user = kwargs.pop('user', None)
         super(ContestForm, self).__init__(*args, **kwargs)
+        if self.instance.pk is not None:
+            self.fields.pop('has_hidden_subtasks', None)
 
         # cannot use fields[].widget = ...
         # because it will remove the old values

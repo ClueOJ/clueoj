@@ -171,10 +171,11 @@
 
 {% block body %}
 
+{% set show_hidden_subtasks = contest_problem_formset.show_hidden_subtasks %}
 {% macro form_as_row(form) -%}
     {% if form.non_field_errors() %}
     <tr>
-        <td colspan="7">{{ form.non_field_errors() }}</td>
+        <td colspan="{{ 6 if show_hidden_subtasks else 5 }}">{{ form.non_field_errors() }}</td>
     </tr>
     {% endif %}
     <tr>
@@ -182,7 +183,9 @@
         <td class="points-column">{{ form.points.errors }}{{ form.points }}</td>
         <td>{{ form.order.errors }}{{ form.order }}</td>
         <td>{{ form.max_submissions.errors }}{{ form.max_submissions }}</td>
+        {% if show_hidden_subtasks %}
         <td>{{ form.hidden_subtasks.errors }}{{ form.hidden_subtasks }}</td>
+        {% endif %}
         <td>
         {% if contest_problem_formset.can_delete and form.instance.pk %}
             {{ form.DELETE }}
@@ -224,7 +227,9 @@
                             {{_('or leave blank for no limit.') }}
                         </span>
                     </th>
-                    <th>{{ _('Hidden subtasks') }}</th>  
+                    {% if show_hidden_subtasks %}
+                    <th>{{ _('Hidden subtasks') }}</th>
+                    {% endif %}
                     <th> {{ _('Delete') }} </th>
                 </tr>
             </thead>
