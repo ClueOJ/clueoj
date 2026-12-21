@@ -377,11 +377,6 @@ def public_summary_map(profiles, now=None):
     return result
 
 
-def record_terminal_update(submission_id, **updates):
-    """Error/abort paths never award or revoke achievements."""
-    return Submission.objects.filter(pk=submission_id).update(**updates)
-
-
 # Compatibility for previously imported/queued v1 callers during a rolling
 # deployment. No history scan or invalidation may run after the cutover.
 def queue_pair(*args, **kwargs):

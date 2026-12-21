@@ -504,13 +504,13 @@ def _finish_submission_updates(submission):
     from judge.caching import finished_submission
     from judge.judgeapi import _post_update_submission
 
+    submission.update_contest(terminal_only=True)
     if submission.problem.is_public and not submission.problem.is_organization_private:
         submission.user._updating_stats_only = True
         submission.user.calculate_points()
 
     submission.problem._updating_stats_only = True
     submission.problem.update_stats()
-    submission.update_contest()
     finished_submission(submission)
     _post_update_submission(submission, done=True)
     event.post('sub_%s' % submission.id_secret, {'type': 'grading-end'})

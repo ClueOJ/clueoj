@@ -20,10 +20,9 @@ def reset_judges():
 
 
 def judge_daemon():
-    from judge.utils.streaks import record_terminal_update
+    from judge.judgeapi import record_terminal_update
     reset_judges()
-    # In-flight submissions may have been reset by a rejudge and never graded;
-    # the durable invalidation keeps derived streaks from going stale.
+    # In-flight submissions may have been reset by a rejudge and never graded.
     for submission_id in Submission.objects.filter(status__in=Submission.IN_PROGRESS_GRADING_STATUS) \
             .values_list('id', flat=True):
         record_terminal_update(submission_id, status='IE', result='IE', error=None)

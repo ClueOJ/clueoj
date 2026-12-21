@@ -2,7 +2,6 @@ import fnmatch
 import json
 import os
 import re
-from uuid import uuid4
 
 from celery import shared_task
 from django.conf import settings
@@ -13,6 +12,7 @@ from django.db import transaction
 from django.utils.translation import gettext as _
 from moss import MOSS
 
+from judge.caching import bump_contest_ranking_revision
 from judge.models import Contest, ContestMoss, ContestParticipation, ContestSubmission, Problem, Submission
 from judge.utils.celery import Progress
 from judge.utils.zipfiles import open_zipfile_for_write
@@ -26,7 +26,7 @@ def contest_ranking_revision(contest_key):
 
 
 def invalidate_contest_ranking(contest_key):
-    cache.set('contest_ranking_revision_' + contest_key, uuid4().hex, timeout=None)
+    bump_contest_ranking_revision(contest_key)
 
 
 def schedule_contest_rescore(contest):

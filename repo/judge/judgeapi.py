@@ -4,6 +4,7 @@ import socket
 import struct
 import zlib
 import uuid
+from functools import partial
 
 from django.conf import settings
 from django.db import transaction
@@ -46,6 +47,7 @@ def update_submission_stats(submission):
     from judge.models import Problem, ExamTagProblemPoint
     from judge.utils.subtask_scoring import schedule_contest_score_refresh
 
+    submission.update_contest(terminal_only=True)
     problem = submission.problem
     schedule_contest_score_refresh(submission)
     if problem.is_public and not problem.is_organization_private:
@@ -53,11 +55,37 @@ def update_submission_stats(submission):
         submission.user.calculate_points()
     problem._updating_stats_only = True
     problem.update_stats()
-    submission.update_contest()
     if (Problem.exam_tags.through.objects.filter(problem_id=problem.pk).exists() or
             ExamTagProblemPoint.objects.filter(problem_id=problem.pk).exists()):
         from judge.tasks import sync_exam_progress_for_user_problem
         sync_exam_progress_for_user_problem.delay(submission.user_id, problem.pk)
+
+
+def record_terminal_update(submission_id, *, queryset=None, **updates):
+    from judge.models import Submission
+
+    if queryset is None:
+        queryset = Submission.objects.all()
+    updated = queryset.filter(pk=submission_id).update(**updates)
+    if updated:
+        transaction.on_commit(partial(_refresh_failed_contest_submission, submission_id))
+    return updated
+
+
+def _refresh_failed_contest_submission(submission_id):
+    from judge.caching import finished_submission
+    from judge.models import Submission
+    from judge.utils.conservative import schedule_submission
+
+    submission = Submission.objects.filter(pk=submission_id, contest__isnull=False,
+                                           status__in=('CE', 'IE', 'AB')).first()
+    if submission is None:
+        return
+    if submission.rejudged_date is not None:
+        submission.update_contest(terminal_only=True)
+        finished_submission(submission)
+    else:
+        schedule_submission(submission_id)
 
 
 def judge_request(packet, reply=True):
@@ -158,20 +186,20 @@ def _send_submission(submission, rejudge, batch_rejudge, judge_id, dispatch_id=N
     from .models import ContestJudgingPriority, Submission
 
     pending = Submission.objects.filter(pk=submission.pk, status__in=Submission.IN_PROGRESS_GRADING_STATUS)
-    if dispatch_id:
-        pending = pending.filter(batch_scoring__dispatch_id=dispatch_id)
+    matching_run = pending.filter(batch_scoring__dispatch_id=dispatch_id) if dispatch_id else pending
     now = timezone.now()
     running_priority_contests = ContestJudgingPriority.objects.filter(
         contest_id=OuterRef('contest__participation__contest_id'),
         contest__start_time__lte=now,
         contest__end_time__gt=now,
     )
-    run = (pending.select_related('problem__mirror_of', 'language', 'user', 'source', 'contest__participation')
+    run = (matching_run.select_related('problem__mirror_of', 'language', 'user', 'source', 'contest__participation')
            .annotate(is_running_priority_contest=Exists(running_priority_contests)).first())
     if run is None:
         return False
     dispatch_id = (run.batch_scoring or {}).get('dispatch_id')
     submission = run
+    pending = pending.filter(batch_scoring__dispatch_id=dispatch_id)
 
     if submission.problem.has_external_problem:
         from judge.external_judge import schedule_external_submission
@@ -215,13 +243,11 @@ def _send_submission(submission, rejudge, batch_rejudge, judge_id, dispatch_id=N
         })
     except BaseException:
         logger.exception('Failed to send request to judge')
-        Submission.objects.filter(pk=submission.id, status__in=Submission.IN_PROGRESS_GRADING_STATUS,
-                                  batch_scoring__dispatch_id=dispatch_id).update(status='IE', result='IE')
+        record_terminal_update(submission.id, queryset=pending, status='IE', result='IE')
         success = False
     else:
         if response['name'] != 'submission-received' or response['submission-id'] != submission.id:
-            Submission.objects.filter(pk=submission.id, status__in=Submission.IN_PROGRESS_GRADING_STATUS,
-                                      batch_scoring__dispatch_id=dispatch_id).update(status='IE', result='IE')
+            record_terminal_update(submission.id, queryset=pending, status='IE', result='IE')
         _post_update_submission(submission)
         success = True
     return success
@@ -236,8 +262,8 @@ def update_disable_judge(judge):
 
 
 def abort_submission(submission):
-    from judge.utils.streaks import record_terminal_update
-    from .models import Submission
+    from judge.models import Submission
+
     # We only want to try to abort a submission if it's still grading, otherwise this can lead to fully graded
     # submissions marked as aborted.
     if submission.status == 'D':
@@ -245,7 +271,8 @@ def abort_submission(submission):
     response = judge_request({'name': 'terminate-submission', 'submission-id': submission.id})
     # This defaults to true, so that in the case the JudgeList fails to remove the submission from the queue,
     # and returns a bad-request, the submission is not falsely shown as "Aborted" when it will still be judged.
-    if not response.get('judge-aborted', True):
-        record_terminal_update(submission.id, status='AB', result='AB', points=0)
+    pending = Submission.objects.filter(status__in=Submission.IN_PROGRESS_GRADING_STATUS)
+    if not response.get('judge-aborted', True) and record_terminal_update(
+            submission.id, queryset=pending, status='AB', result='AB', points=0):
         event.post('sub_%s' % Submission.get_id_secret(submission.id), {'type': 'aborted-submission'})
         _post_update_submission(submission, done=True)

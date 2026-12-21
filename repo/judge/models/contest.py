@@ -3,6 +3,7 @@ import hmac
 import secrets
 import string
 from datetime import date, datetime, timedelta
+from functools import partial
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
@@ -18,6 +19,7 @@ from lupa import LuaRuntime
 from moss import MOSS_LANG_C, MOSS_LANG_CC, MOSS_LANG_JAVA, MOSS_LANG_PASCAL, MOSS_LANG_PYTHON
 
 from judge import contest_format, event_poster as event
+from judge.caching import bump_contest_ranking_revision
 from judge.models.problem import Problem
 from judge.models.profile import Organization, Profile
 from judge.models.runtime import Judge
@@ -693,12 +695,16 @@ class ContestParticipation(models.Model):
 
     def recompute_results(self):
         with transaction.atomic():
+            # Concurrent completions can change different problems in this same rank row.
+            type(self).objects.select_for_update().values('pk').get(pk=self.pk)
             self.contest.format.update_participation(self)
             if self.is_disqualified:
                 self.score = -9999
                 self.cumtime = 0
                 self.tiebreaker = 0
                 self.save(update_fields=['score', 'cumtime', 'tiebreaker'])
+            if self.contest.scoreboard_cache_timeout:
+                transaction.on_commit(partial(bump_contest_ranking_revision, self.contest.key))
     recompute_results.alters_data = True
 
     def set_disqualified(self, disqualified):

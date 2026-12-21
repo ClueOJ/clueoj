@@ -17,13 +17,13 @@ from judge import event_poster as event
 from judge.bridge.base_handler import ZlibPacketHandler, proxy_list
 from judge.bridge.judge_list import DeferredSubmission, InvalidSubmission, retry_in_thread
 from judge.caching import finished_submission
+from judge.judgeapi import record_terminal_update
 from judge.models import Judge, Language, LanguageLimit, Problem, Profile, \
     RuntimeVersion, Submission, SubmissionTestCase
 from judge.utils.batch_scoring import finalize_batch_results, scaled_score, scoring_snapshot
 from judge.utils.judging_usage import PendingJudgingUsage
 from judge.utils.manual_subtasks import validate_manual_files
 from judge.utils.remote_data import CAPABILITY, TICKET_SALT, remote_manifest_for_problem, remote_ready
-from judge.utils.streaks import record_terminal_update
 from judge.utils.url import get_absolute_submission_file_url
 
 logger = logging.getLogger('judge.bridge')
@@ -134,7 +134,7 @@ class JudgeHandler(ZlibPacketHandler):
             if problem_id is not None:
                 with locked_problem(problem_id):
                     if self._current_score_run({'submission-id': self._working}):
-                        Submission.objects.filter(id=self._working).update(status='IE', result='IE', error='')
+                        record_terminal_update(self._working, status='IE', result='IE', error='')
                         submission_id = self._working
                         db.transaction.on_commit(lambda: self._refresh_cumulative_profile(submission_id))
 
@@ -485,8 +485,9 @@ class JudgeHandler(ZlibPacketHandler):
 
     def on_submission_wrong_acknowledge(self, packet, expected, got):
         json_log.error(self._make_json_log(packet, action='processing', info='wrong-acknowledge', expected=expected))
-        Submission.objects.filter(id=expected).update(status='IE', result='IE', error=None)
-        Submission.objects.filter(id=got, status='QU').update(status='IE', result='IE', error=None)
+        record_terminal_update(expected, status='IE', result='IE', error=None)
+        record_terminal_update(got, queryset=Submission.objects.filter(status='QU'),
+                               status='IE', result='IE', error=None)
 
     def on_submission_acknowledged(self, packet):
         if self._working and not self._current_score_run({'submission-id': self._working}):
@@ -770,8 +771,6 @@ class JudgeHandler(ZlibPacketHandler):
         self._free_self(packet, 'CE')
 
         if record_terminal_update(packet['submission-id'], status='CE', result='CE', error=packet['log']):
-            from judge.utils.conservative import schedule_submission
-            schedule_submission(packet['submission-id'])
             submission = Submission.objects.select_related('problem', 'user').get(pk=packet['submission-id'])
             if submission.problem.subtask_score_state == 'ON':
                 self._update_scoring_stats(submission)
@@ -811,8 +810,6 @@ class JudgeHandler(ZlibPacketHandler):
 
         id = packet['submission-id']
         if record_terminal_update(id, status='IE', result='IE', error=packet['message']):
-            from judge.utils.conservative import schedule_submission
-            schedule_submission(id)
             self._refresh_cumulative_profile(id)
             event.post('sub_%s' % Submission.get_id_secret(id), {'type': 'internal-error'})
             self._post_update_submission(id, 'internal-error', done=True)
@@ -830,8 +827,6 @@ class JudgeHandler(ZlibPacketHandler):
         self._free_self(packet, 'AB')
 
         if record_terminal_update(packet['submission-id'], status='AB', result='AB', points=0):
-            from judge.utils.conservative import schedule_submission
-            schedule_submission(packet['submission-id'])
             self._refresh_cumulative_profile(packet['submission-id'])
             event.post('sub_%s' % Submission.get_id_secret(packet['submission-id']), {'type': 'aborted-submission'})
             self._post_update_submission(packet['submission-id'], 'terminated', done=True)
