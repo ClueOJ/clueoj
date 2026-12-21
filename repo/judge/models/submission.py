@@ -383,18 +383,26 @@ class Submission(models.Model):
 
         return False
 
-    def update_contest(self):
+    def update_contest(self, *, terminal_only=False):
         try:
             contest = self.contest
         except AttributeError:
             return
 
-        contest_problem = contest.problem
-        partial = (contest_problem.partial and contest_problem.problem.partial)
-        contest.points = scaled_score(self.case_points, self.case_total, contest_problem.points, partial)
+        with transaction.atomic():
+            # Lock the source before updating the linked contest submission. A completion
+            # callback may run after the same submission has already been queued again.
+            scored = type(self).objects.select_for_update().only('status', 'case_points', 'case_total') \
+                .filter(pk=self.pk).first()
+            if scored is None or (terminal_only and not scored.is_graded):
+                return
 
-        contest.save()
-        contest.participation.recompute_results()
+            contest_problem = contest.problem
+            partial = contest_problem.partial and contest_problem.problem.partial
+            contest.points = scaled_score(scored.case_points, scored.case_total, contest_problem.points, partial)
+            contest.save(update_fields=['points'])
+            contest.participation.recompute_results()
+
         from judge.utils.conservative import schedule_submission
         schedule_submission(self.pk)
 

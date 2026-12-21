@@ -7,16 +7,15 @@ from uuid import uuid4
 import pytz
 from django.contrib.auth.models import AnonymousUser
 from django.core.management import call_command
-from django.db.models import Sum
+from django.core.management.base import CommandError
 from django.http import Http404
 from django.test import RequestFactory, TestCase, override_settings
 from django.urls import reverse
 
 from judge.bridge.judge_handler import JudgeHandler
-from judge.models import ExternalProblem, ExternalSubmission, JudgingUsageDaily, Language, Submission, SubmissionTestCase
+from judge.models import ExternalSubmission, JudgingUsageDaily, Language, Submission, SubmissionTestCase
 from judge.models.tests.util import create_organization, create_problem, create_user
 from judge.utils.judging_usage import PendingJudgingUsage
-from django.core.management.base import CommandError
 from judge.views.judging_usage import judging_usage
 
 
@@ -97,7 +96,10 @@ class JudgingUsageTests(TestCase):
         sub = self.submission()
         handler = self.handler(sub)
         handler.on_submission_processing({'submission-id': sub.pk})
-        handler.on_compile_error({'submission-id': sub.pk, 'log': 'compile error'})
+        packet = {'name': 'compile-error', 'submission-id': sub.pk, 'log': 'compile error'}
+        with self.captureOnCommitCallbacks(execute=True):
+            handler._handle_submission_packet(handler.on_compile_error, packet)
+            self.assertFalse(JudgingUsageDaily.objects.exists())
         row = JudgingUsageDaily.objects.get()
         self.assertEqual((row.seconds, row.attempts), (0, 1))
 
@@ -192,12 +194,17 @@ class JudgingUsageTests(TestCase):
         handler.on_submission_processing({'submission-id': sub.pk})
         handler.on_grading_begin({'submission-id': sub.pk, 'pretested': False})
         handler._pending_usage.record([{'position': 1, 'time': 7}])
+
         def dispatch_next(*args):
+            usage = JudgingUsageDaily.objects.get()
+            self.assertEqual((usage.seconds, usage.attempts), (7, 1))
             handler._pending_usage = None
             handler._working = sub.pk + 1
             return True
+
         handler.judges.on_judge_free.side_effect = dispatch_next
-        handler.on_submission_terminated({'name': 'submission-terminated', 'submission-id': sub.pk})
-        usage = JudgingUsageDaily.objects.get()
-        self.assertEqual(usage.seconds, 7)
-        self.assertEqual(usage.attempts, 1)
+        packet = {'name': 'submission-terminated', 'submission-id': sub.pk}
+        with self.captureOnCommitCallbacks(execute=True):
+            handler._handle_submission_packet(handler.on_submission_terminated, packet)
+            handler.judges.on_judge_free.assert_not_called()
+        handler.judges.on_judge_free.assert_called_once_with(handler, sub.pk)

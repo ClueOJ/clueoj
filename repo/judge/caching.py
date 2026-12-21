@@ -1,4 +1,10 @@
+from uuid import uuid4
+
 from django.core.cache import cache
+
+
+def bump_contest_ranking_revision(contest_key):
+    cache.set('contest_ranking_revision_' + contest_key, uuid4().hex, timeout=None)
 
 
 def user_completed_cache_key(user_id):
