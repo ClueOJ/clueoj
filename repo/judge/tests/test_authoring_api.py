@@ -17,7 +17,8 @@ from django.utils import timezone
 from PIL import Image
 
 from judge.models import (ExternalJudgeConfig, ExternalProblem, Language, MCPAction, MCPRequestLog, MCPToken,
-                          Problem, ProblemData, ProblemInvocation, Submission, problem_data_storage)
+                          Problem, ProblemData, ProblemInvocation, Submission, SubmissionTestCase,
+                          problem_data_storage)
 from judge.models.tests.util import (create_organization, create_problem, create_problem_group, create_problem_type,
                                      create_user)
 from judge.utils.mcp import issue_token, secret_digest
@@ -144,16 +145,72 @@ class AuthoringAPITests(TestCase):
         self.assertEqual(self.upload_solution('solve.cpp').status_code, 403)
         other_admin = create_user(username='other_submitter', is_superuser=True)
         secret = issue_token(MCPToken(name='Other account', owner=other_admin, scopes=self.token.scopes))
-        self.assertEqual(self.client.get(url, HTTP_X_CLUEOJ_AUTHORING_TOKEN=secret).status_code, 404)
+        self.assertEqual(self.client.get(url, {'detail': 'cases'}, HTTP_X_CLUEOJ_AUTHORING_TOKEN=secret).status_code,
+                         404)
         web_submission = Submission.objects.create(user=self.actor.profile, problem=problem, language=cpp)
         web_url = reverse('authoring_submission_result', args=[self.code, web_submission.pk])
         self.assertEqual(self.client.get(web_url).status_code, 404)
         self.assertEqual(self.client.get(url).status_code, 200)
         Problem.objects.filter(pk=problem.pk).update(is_organization_private=True)
-        self.assertEqual(self.client.get(url).status_code, 404)
+        self.assertEqual(self.client.get(url, {'detail': 'subtasks'}).status_code, 404)
         self.token.revoked_at = timezone.now()
         self.token.save(update_fields=['revoked_at'])
         self.assertEqual(self.client.get(url).status_code, 401)
+
+    def test_submission_result_pages_use_stored_scores_and_case_outcomes(self):
+        problem = self.create()
+        cpp = Language.objects.create(key='CPP20', name='C++20', ace='c_cpp')
+        problem.allowed_languages.add(cpp)
+        self.assertEqual(self.upload_tests().status_code, 200)
+        response = self.upload_solution('solve.cpp')
+        self.assertEqual(response.status_code, 202, response.content)
+        submission = Submission.objects.get(pk=response.json()['submission_id'])
+        url = reverse('authoring_submission_result', args=[self.code, submission.pk])
+
+        empty = self.client.get(url, {'detail': 'subtasks'}).json()
+        self.assertFalse(empty['done'])
+        self.assertEqual(empty['subtasks'], [])
+        self.assertIsNone(empty['next_offset'])
+        SubmissionTestCase.objects.bulk_create([
+            SubmissionTestCase(submission=submission, case=number, batch=batch, status=status, points=points,
+                               total=total, time=0.025, memory=4096, output='hidden output', feedback='hidden feedback')
+            for number, batch, status, points, total in (
+                (1, None, 'AC', 5, 5), (2, 1, 'AC', 20, 20), (3, 1, 'AC', 5, 10),
+                (4, 2, 'AC', 30, 30), (5, 2, 'WA', 0, 20), (6, 2, 'SC', 0, 15),
+            )
+        ])
+        submission.batch_results.create(batch=0, scoring_type='sum', points=5, total=5)
+        submission.batch_results.create(batch=1, scoring_type='sum', points=25, total=30)
+        submission.batch_results.create(batch=2, scoring_type='min', points=0, total=65)
+        Submission.objects.filter(pk=submission.pk).update(status='D', result='WA', points=3,
+                                                           case_points=30, case_total=100)
+
+        first = self.client.get(url, {'detail': 'subtasks', 'limit': 1}).json()
+        self.assertEqual((first['total_count'], first['next_offset'], first['done']), (2, 1, True))
+        self.assertEqual(first['subtasks'], [
+            {'batch_id': 1, 'scoring_type': 'sum', 'points': 25, 'total': 30, 'case_count': 2, 'result': 'PAC'},
+        ])
+        second = self.client.get(url, {'detail': 'subtasks', 'offset': 1, 'limit': 1}).json()
+        self.assertIsNone(second['next_offset'])
+        self.assertEqual(second['subtasks'], [
+            {'batch_id': 2, 'scoring_type': 'min', 'points': 0, 'total': 65, 'case_count': 3, 'result': 'WA'},
+        ])
+
+        page = self.client.get(url, {'detail': 'cases', 'batch_id': 2, 'offset': 1, 'limit': 1}).json()
+        self.assertEqual((page['total_count'], page['next_offset']), (3, 2))
+        self.assertEqual(page['cases'], [{'case_id': 5, 'batch_id': 2, 'status': 'WA', 'points': 0,
+                                          'total': 20, 'time': 0.025, 'memory': 4096}])
+        standalone = self.client.get(url, {'detail': 'cases', 'batch_id': 0}).json()
+        self.assertEqual([(case['case_id'], case['batch_id']) for case in standalone['cases']], [(1, 0)])
+        all_cases = self.client.get(url, {'detail': 'cases'}).json()
+        self.assertEqual([case['case_id'] for case in all_cases['cases']], [1, 2, 3, 4, 5, 6])
+        self.assertEqual(all_cases['cases'][-1]['status'], 'SC')
+        past_end = self.client.get(url, {'detail': 'cases', 'offset': 100}).json()
+        self.assertEqual((past_end['cases'], past_end['next_offset']), ([], None))
+        for params in ({'detail': 'bad'}, {'detail': 'cases', 'limit': 201}, {'detail': 'subtasks', 'offset': -1},
+                       {'detail': 'cases', 'batch_id': -1}, {'detail': 'subtasks', 'batch_id': 1}):
+            with self.subTest(params=params):
+                self.assertEqual(self.client.get(url, params).status_code, 400)
 
     def test_submit_to_mirror_and_external_problem(self):
         mirror = self.create()

@@ -1,10 +1,13 @@
 """Practice submissions admitted through MCP and graded by ClueOJ."""
 
 import logging
+from collections import defaultdict
 from pathlib import PurePath
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import F, Q, Value
+from django.db.models.functions import Coalesce
 from django.http import Http404
 from django.utils import timezone
 
@@ -12,6 +15,7 @@ from judge.judgeapi import record_terminal_update
 from judge.models import ContestProblem, Language, MCPSubmission, Problem, Profile, Submission, SubmissionSource
 from judge.utils.authoring import AuthoringConflict, text_field
 from judge.utils.exam_offline import active_attempt
+from judge.utils.invocation_report import classify
 from judge.utils.submission_limits import submission_queue_full
 from judge.utils.test_data_lock import locked_problem
 
@@ -101,3 +105,31 @@ def create_practice_submission(token, code, key, source, request_key):
             MCPSubmission.objects.create(submission=submission, token=token, request_key=request_key)
             transaction.on_commit(lambda: dispatch_submission(submission))
     return submission
+
+
+def read_subtask_page(submission, offset, limit):
+    results = submission.batch_results.filter(batch__gt=0)
+    count = results.count()
+    batches = list(results[offset:offset + limit])
+    cases_by_batch = defaultdict(list)
+    for case in submission.test_cases.filter(batch__in=[batch.batch for batch in batches]).only('batch', 'status'):
+        cases_by_batch[case.batch].append(case)
+    rows = []
+    for batch in batches:
+        cases = cases_by_batch[batch.batch]
+        rows.append({'batch_id': batch.batch, 'scoring_type': batch.scoring_type, 'points': batch.points,
+                     'total': batch.total, 'case_count': len(cases),
+                     'result': classify(cases, batch.points, batch.total, mode=batch.scoring_type)})
+    return rows, count
+
+
+def read_case_page(submission, offset, limit, batch_id):
+    cases = submission.test_cases.order_by('case')
+    if batch_id == 0:
+        cases = cases.filter(Q(batch__isnull=True) | Q(batch=0))
+    elif batch_id is not None:
+        cases = cases.filter(batch=batch_id)
+    count = cases.count()
+    rows = cases.values('status', 'time', 'memory', 'points', 'total', case_id=F('case'),
+                        batch_id=Coalesce('batch', Value(0)))[offset:offset + limit]
+    return list(rows), count

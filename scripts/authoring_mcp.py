@@ -13,7 +13,7 @@ import httpx2
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
-from pydantic import BaseModel, ConfigDict, Field, PositiveInt, StrictBool
+from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt, PositiveInt, StrictBool
 
 mcp = MCPServer('ClueOJ Authoring')
 read_only = ToolAnnotations(read_only_hint=True)
@@ -239,9 +239,20 @@ def submit_solution(code: str, source_path: str, request_key: UUID | None = None
 
 
 @mcp.tool(annotations=read_only, structured_output=True)
-def get_submission_result(code: str, submission_id: PositiveInt) -> dict[str, Any]:
-    """Read the current verdict, score, runtime and memory for an MCP submission by the token owner."""
-    return call_api('GET', f'{problem_path(code)}/submissions/{submission_id}')
+def get_submission_result(code: str, submission_id: PositiveInt,
+                          detail: Literal['summary', 'subtasks', 'cases'] = 'summary', offset: NonNegativeInt = 0,
+                          limit: Annotated[int, Field(ge=1, le=200)] = 100,
+                          batch_id: NonNegativeInt | None = None) -> dict[str, Any]:
+    """Read an MCP submission by the token owner. Summary is the default.
+
+    Choose detail=subtasks for finalized subtask scores or detail=cases for individual results.
+    For cases, batch_id selects one subtask, and batch_id=0 selects standalone cases.
+    For either list, use next_offset to fetch the next page.
+    """
+    params = {'detail': detail, 'offset': offset, 'limit': limit}
+    if batch_id is not None:
+        params['batch_id'] = batch_id
+    return call_api('GET', f'{problem_path(code)}/submissions/{submission_id}', params=params)
 
 
 if __name__ == '__main__':
