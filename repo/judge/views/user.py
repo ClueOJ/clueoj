@@ -90,6 +90,7 @@ class CustomUserMixin(object):
 
 class UserPage(TitleMixin, UserMixin, DetailView):
     template_name = 'user/user-base.html'
+    include_rating_stats = True
 
     def get_object(self, queryset=None):
         if self.kwargs.get(self.slug_url_kwarg, None) is None:
@@ -133,18 +134,20 @@ class UserPage(TitleMixin, UserMixin, DetailView):
         from judge.utils.streaks import public_summary, visible_for
         context['streak_enabled'] = visible_for(self.object)
         if context['streak_enabled']:
-            context['streak'] = public_summary(self.object)
+            context['streak'] = public_summary(self.object, use_related=True)
 
         context['hide_solved'] = int(self.hide_solved)
         context['authored'] = self.object.authored_problems.filter(is_public=True, is_organization_private=False) \
                                   .select_related('group').order_by('code')
-        rating = self.object.ratings.order_by('-contest__end_time')[:1]
-        context['rating'] = rating[0] if rating else None
-
         context['rank'] = Profile.objects.filter(
             is_unlisted=False, performance_points__gt=self.object.performance_points,
         ).exclude(id=self.object.id).count() + 1
 
+        if not self.include_rating_stats:
+            return context
+
+        rating = self.object.ratings.order_by('-contest__end_time')[:1]
+        context['rating'] = rating[0] if rating else None
         if rating:
             context['rating_rank'] = Profile.objects.filter(
                 is_unlisted=False, rating__gt=self.object.rating,

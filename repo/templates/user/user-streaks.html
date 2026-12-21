@@ -7,21 +7,23 @@
     {% include "user/user-tabs.html" %}
 {% endblock %}
 {% block user_js_media %}
-<script src="{{ static('streaks.js') }}?v=2" defer></script>
+<script src="{{ static('streaks.js') }}?v=3" defer></script>
 {% endblock %}
-{% macro day_cell(cell, kind) %}
-    {% if cell.blank %}<span class="{{ kind }} blank" aria-hidden="true"></span>
-    {% else %}
-        {% set label = _('%(date)s: %(length)s-day streak', date=cell.date.strftime('%d/%m/%Y'), length=cell.length) if cell.kept else (_('%(date)s: future day', date=cell.date.strftime('%d/%m/%Y')) if cell.future else _('%(date)s: not kept yet', date=cell.date.strftime('%d/%m/%Y'))) %}
-        {% set classes = kind ~ (' kept' if cell.kept else '') ~ (' today' if cell.today else '') ~ (' future' if cell.future else '') %}
-        {% set number = cell.date.day if kind == 'streak-day' else '' %}
-        {% if cell.kept and not cell.future %}
-            {% set day = cell.date.isoformat() %}
-            <a class="{{ classes }}" href="?year={{ year }}&amp;day={{ day }}#streak-day" data-streak-day="{{ day }}" title="{{ label }}" aria-label="{{ label }}"{% if cell.today %} aria-current="date"{% endif %}>{{ number }}</a>
-        {% else %}
-            <span class="{{ classes }}" title="{{ label }}" aria-label="{{ label }}"{% if cell.today %} aria-current="date"{% endif %}>{{ number }}</span>
-        {% endif %}
-    {% endif %}
+{% macro day_cell(cell) -%}
+    {% if cell.blank -%}
+        <span class="streak-heat-cell blank" aria-hidden="true"></span>
+    {%- else -%}
+        {% set date = cell.date.strftime('%d/%m/%Y') -%}
+        {% set label = _('%(date)s: %(length)s-day streak', date=date, length=cell.length) if cell.kept else
+                       (_('%(date)s: future day', date=date) if cell.future else _('%(date)s: not kept yet', date=date)) -%}
+        {% set classes = 'streak-heat-cell' ~ (' kept' if cell.kept else '') ~ (' today' if cell.today else '') ~ (' future' if cell.future else '') -%}
+        {% set day = cell.date.isoformat() if cell.kept and not cell.future else None -%}
+        {% set tag = 'a' if day else 'span' -%}
+        <{{ tag }} class="{{ classes }}" title="{{ label }}" aria-label="{{ label }}"
+            {%- if day %} href="?year={{ year }}&amp;day={{ day }}#streak-day" data-streak-day="{{ day }}"{% endif %}
+            {%- if cell.today %} aria-current="date"{% endif %}
+            {%- if cell.date.day == 1 %} data-month-start{% endif %}></{{ tag }}>
+    {%- endif -%}
 {% endmacro %}
 {% block user_content %}
 <div class="streak-page">
@@ -69,7 +71,7 @@
             </label>
         </div>
         {# The fragment contains relative calendar links only. Day evidence and selection stay outside it. #}
-        {% cache 300 'streak_calendar' LANGUAGE_CODE year calendar_today calendar_runs %}
+        {% cache 300 'streak_calendar_year' LANGUAGE_CODE year calendar_today calendar_runs %}
         <div class="streak-year-panel">
         <div class="streak-heat-scroll">
             <div class="streak-heat-months" aria-hidden="true">
@@ -80,29 +82,23 @@
                     <span>{{ _('Mon') }}</span><span></span><span>{{ _('Wed') }}</span><span></span><span>{{ _('Fri') }}</span><span></span><span></span>
                 </div>
                 <div class="streak-heat-grid">
-                    {% for week in calendar.weeks %}
-                        {% for cell in week %}
-                            {{ day_cell(cell, 'streak-heat-cell') }}
-                        {% endfor %}
-                    {% endfor %}
+                    {%- for week in calendar.weeks -%}
+                        {%- for cell in week -%}
+                            {{ day_cell(cell) }}
+                        {%- endfor -%}
+                    {%- endfor -%}
                 </div>
             </div>
         </div>
         </div>
-        <div class="streak-months">
-            {% for cells in calendar.months %}
-                <div class="streak-month" data-month="{{ loop.index }}">
-                    <h3>{{ month_names[loop.index0] }}</h3>
-                    <div class="streak-weekdays" aria-hidden="true">{% for name in [_('Mon'), _('Tue'), _('Wed'), _('Thu'), _('Fri'), _('Sat'), _('Sun')] %}<span>{{ name }}</span>{% endfor %}</div>
-                    <div class="streak-month-grid">
-                        {% for cell in cells %}
-                            {{ day_cell(cell, 'streak-day') }}
-                        {% endfor %}
-                    </div>
-                </div>
-            {% endfor %}
-        </div>
         {% endcache %}
+        <div class="streak-months">
+            <div class="streak-month">
+                <h3></h3>
+                <div class="streak-weekdays" aria-hidden="true">{% for name in [_('Mon'), _('Tue'), _('Wed'), _('Thu'), _('Fri'), _('Sat'), _('Sun')] %}<span>{{ name }}</span>{% endfor %}</div>
+                <div class="streak-month-grid"></div>
+            </div>
+        </div>
         <div class="streak-scale">
             <span><i class="streak-heat-cell" aria-hidden="true"></i>{{ _('Not kept') }}</span>
             <span><i class="streak-heat-cell kept" aria-hidden="true"></i>{{ _('Kept') }}</span>

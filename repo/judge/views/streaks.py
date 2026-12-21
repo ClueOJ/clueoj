@@ -13,7 +13,7 @@ from django.views.decorators.cache import never_cache
 
 from judge.middleware import FinalNotFoundResponse
 from judge.models import Profile, StreakContribution, StreakEpoch, StreakEvent, StreakRun, Submission
-from judge.utils.streaks import STREAK_TIMEZONE_NAME, _tier, enabled, results_published, streak_day
+from judge.utils.streaks import STREAK_TIMEZONE_NAME, enabled, results_published, streak_day
 from judge.views.user import UserPage
 
 
@@ -34,7 +34,7 @@ def build_calendar(year, today, runs):
     def cell(day, blank):
         length = lengths.get(day, 0) if not blank else 0
         return {'date': day, 'blank': blank, 'kept': length > 0, 'length': length,
-                'tier': _tier(length) if length else '', 'today': day == today, 'future': day > today}
+                'today': day == today, 'future': day > today}
 
     weeks, month_labels = [], []
     cursor = first - timedelta(days=first.weekday())
@@ -45,18 +45,13 @@ def build_calendar(year, today, runs):
         month_labels.append(next((str(day.month) for day in days if day.year == year and day.day == 1), ''))
         cursor += timedelta(days=7)
 
-    months = []
-    for month in range(1, 13):
-        start = date(year, month, 1)
-        start -= timedelta(days=start.weekday())
-        days = [start + timedelta(days=offset) for offset in range(42)]
-        months.append([cell(day, day.month != month) for day in days])
-    return {'weeks': weeks, 'month_labels': month_labels, 'months': months}
+    return {'weeks': weeks, 'month_labels': month_labels}
 
 
 @method_decorator(never_cache, name='dispatch')
 class UserStreakPage(UserPage):
     template_name = 'user/user-streaks.html'
+    include_rating_stats = False
 
     @cached_property
     def calendar_today(self):
@@ -95,9 +90,18 @@ class UserStreakPage(UserPage):
         first_day = self.first_streak_day
         if first_day and (year < first_day.year or (selected and selected < first_day)):
             return FinalNotFoundResponse(_('No streak data yet'), content_type='text/plain; charset=utf-8')
-        if Profile.objects.filter(user__username=kwargs.get('user'), is_unlisted=True).exists():
+        # Check visibility before UserPage converts a missing user to its friendly message.
+        self.calendar_profile = Profile.objects.select_related('user', 'streaksummary').filter(
+            user__username=kwargs['user'],
+        ).first()
+        if self.calendar_profile is not None and self.calendar_profile.is_unlisted:
             raise Http404
         return super().dispatch(request, *args, **kwargs)
+
+    def get_object(self, queryset=None):
+        if self.calendar_profile is None:
+            raise Http404
+        return self.calendar_profile
 
     def get_title(self):
         return '%s · %s' % (_('Streak'), self.object.display_name)

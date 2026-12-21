@@ -46,5 +46,7 @@ Disallow: /ticket
 Disallow: /tickets
 Disallow: /user/$
 Disallow: /users/find/$
+Disallow: /user/*/streaks/?
+Disallow: /user/*/streaks?
 Disallow: /user/*/submissions
 Disallow: /widgets
