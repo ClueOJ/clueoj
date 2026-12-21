@@ -399,6 +399,9 @@ urlpatterns = [
         path('problems/<str:code>/invocations', authoring.run, name='authoring_run_invocation'),
         path('problems/<str:code>/invocations/<uuid:invocation_id>', authoring.invocation_report,
              name='authoring_invocation_report'),
+        path('problems/<str:code>/submissions', authoring.submit_solution, name='authoring_submit_solution'),
+        path('problems/<str:code>/submissions/<int:submission_id>', authoring.submission_result,
+             name='authoring_submission_result'),
     ])),
 
     path('api/v2/', include([

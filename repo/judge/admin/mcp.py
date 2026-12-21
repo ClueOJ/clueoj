@@ -105,14 +105,14 @@ class MCPTokenAdmin(MCPAdmin):
 
 @admin.register(MCPRequestLog)
 class MCPRequestLogAdmin(MCPAdmin):
-    list_display = ('last_called_at', 'actor_name', 'token', 'action', 'problem_code', 'invocation_id',
+    list_display = ('last_called_at', 'actor_name', 'token', 'action', 'problem_code', 'invocation_id', 'submission_id',
                     'status_code', 'request_count', 'mean_duration_ms')
     list_select_related = ('token',)
     list_filter = ('action', 'status_code', ('token', admin.RelatedOnlyFieldListFilter))
     search_fields = ('actor_name', 'token__name', 'problem_code')
     date_hierarchy = 'last_called_at'
     fields = ('token', 'actor_name', 'action', 'problem_code', 'invocation_id', 'status_code',
-              'first_called_at', 'last_called_at', 'request_count', 'mean_duration_ms')
+              'submission_id', 'first_called_at', 'last_called_at', 'request_count', 'mean_duration_ms')
 
     def has_add_permission(self, request):
         return False
