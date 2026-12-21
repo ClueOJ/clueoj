@@ -1,7 +1,9 @@
 from datetime import date, timedelta
 
+from django.core.cache.backends.locmem import LocMemCache
 from django.core.paginator import Paginator
-from django.http import Http404, HttpResponseNotFound
+from django.db.models import F
+from django.http import Http404
 from django.utils import timezone
 from django.utils.decorators import method_decorator
 from django.utils.formats import date_format
@@ -9,9 +11,14 @@ from django.utils.functional import SimpleLazyObject, cached_property
 from django.utils.translation import gettext as _
 from django.views.decorators.cache import never_cache
 
+from judge.middleware import FinalNotFoundResponse
 from judge.models import Profile, StreakContribution, StreakEpoch, StreakEvent, StreakRun, Submission
 from judge.utils.streaks import STREAK_TIMEZONE_NAME, _tier, enabled, results_published, streak_day
 from judge.views.user import UserPage
+
+
+# The cutover is a one-time operation. Cache only the calendar's read-side date.
+_calendar_cache = LocMemCache('streak-calendar-epoch', {})
 
 
 def build_calendar(year, today, runs):
@@ -73,8 +80,13 @@ class UserStreakPage(UserPage):
 
     @cached_property
     def first_streak_day(self):
-        started_at = StreakEpoch.objects.filter(pk=1).values_list('started_at', flat=True).first()
-        return streak_day(started_at) if started_at is not None else None
+        first_day = _calendar_cache.get('first_day')
+        if first_day is None:
+            started_at = StreakEpoch.objects.filter(pk=1).values_list('started_at', flat=True).first()
+            if started_at is not None:
+                first_day = streak_day(started_at)
+                _calendar_cache.set('first_day', first_day, timeout=300)
+        return first_day
 
     def dispatch(self, request, *args, **kwargs):
         if not enabled():
@@ -82,7 +94,7 @@ class UserStreakPage(UserPage):
         year, selected = self.calendar_selection
         first_day = self.first_streak_day
         if first_day and (year < first_day.year or (selected and selected < first_day)):
-            return HttpResponseNotFound(_('No streak data yet'), content_type='text/plain; charset=utf-8')
+            return FinalNotFoundResponse(_('No streak data yet'), content_type='text/plain; charset=utf-8')
         if Profile.objects.filter(user__username=kwargs.get('user'), is_unlisted=True).exists():
             raise Http404
         return super().dispatch(request, *args, **kwargs)
@@ -107,9 +119,12 @@ class UserStreakPage(UserPage):
                        calendar=SimpleLazyObject(lambda: build_calendar(year, today, calendar_runs)),
                        month_names=[date_format(date(year, month, 1), 'F') for month in range(1, 13)],
                        previous_year=year - 1 if year > first_year else None,
-                       next_year=year + 1 if year < today.year else None,
-                       pending=StreakEvent.objects.filter(progress__user=profile, pending=True,
-                                                        available_at__lte=timezone.now()).exists())
+                       next_year=year + 1 if year < today.year else None)
+        # Only a confirmed improvement awaiting its award is publicly updating.
+        context['pending'] = StreakEvent.objects.filter(
+            progress__user=profile, pending=True, applied=True, available_at__lte=timezone.now(),
+            points__gt=F('previous_points'),
+        ).exists()
         runs = Paginator(StreakRun.objects.filter(user=profile).order_by('-start'), 5).get_page(self.request.GET.get('page'))
         context['runs_page'] = runs
         context['streak_runs'] = [{'start': run.start, 'end': run.end, 'length': run.length,

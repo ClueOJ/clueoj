@@ -6,9 +6,11 @@ from urllib.parse import quote
 
 from django.conf import settings
 from django.contrib.auth.models import User
+from django.contrib.flatpages.middleware import FlatpageFallbackMiddleware as DjangoFlatpageFallbackMiddleware
+from django.contrib.redirects.middleware import RedirectFallbackMiddleware as DjangoRedirectFallbackMiddleware
 from django.contrib.sites.shortcuts import get_current_site
 from django.core.cache import cache
-from django.http import HttpResponse, HttpResponseRedirect
+from django.http import HttpResponse, HttpResponseNotFound, HttpResponseRedirect
 from django.shortcuts import get_object_or_404
 from django.urls import Resolver404, resolve, reverse
 from django.utils.encoding import force_bytes
@@ -21,6 +23,25 @@ try:
     import uwsgi
 except ImportError:
     uwsgi = None
+
+
+class FinalNotFoundResponse(HttpResponseNotFound):
+    """The view has resolved this URL and explicitly ruled out any fallback."""
+
+
+class _RespectFinalNotFound:
+    def process_response(self, request, response):
+        if isinstance(response, FinalNotFoundResponse):
+            return response
+        return super().process_response(request, response)
+
+
+class FlatpageFallbackMiddleware(_RespectFinalNotFound, DjangoFlatpageFallbackMiddleware):
+    pass
+
+
+class RedirectFallbackMiddleware(_RespectFinalNotFound, DjangoRedirectFallbackMiddleware):
+    pass
 
 
 class ShortCircuitMiddleware:
