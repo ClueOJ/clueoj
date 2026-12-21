@@ -12,6 +12,7 @@ from judge.judgeapi import abort_submission
 from judge.models import ContestSubmission, Language, Submission, SubmissionTestCase
 from judge.models.tests.util import create_contest, create_contest_participation, create_contest_problem, \
     create_problem, create_user
+from judge.views.contests import base_contest_frozen_ranking_queryset, base_contest_ranking_queryset
 
 
 @override_settings(VNOJ_IGNORED_ORGANIZATION_SUBDOMAINS=['testserver'])
@@ -53,6 +54,18 @@ class ContestRejudgeRankingTest(TransactionTestCase):
         Submission.objects.filter(pk=submission.pk).update(status='G', result=None, case_points=0, case_total=0,
                                                            rejudged_date=timezone.now())
         handler._working = submission.pk
+
+    def test_ranking_counts_submissions_and_uses_zero_for_empty_participation(self):
+        contestant = create_user('rank-count-contestant').profile
+        participation = create_contest_participation(contest=self.contest, user=contestant)
+        submission = Submission.objects.create(user=contestant, problem=self.problem, language=self.language)
+        ContestSubmission.objects.create(submission=submission, problem=self.contest_problem,
+                                         participation=participation)
+
+        for ranking in (base_contest_ranking_queryset, base_contest_frozen_ranking_queryset):
+            with self.subTest(ranking=ranking.__name__):
+                rows = ranking(self.contest).values_list('pk', 'submission_count')
+                self.assertEqual(list(rows), [(participation.pk, 1), (self.participation.pk, 0)])
 
     @patch('judge.bridge.judge_handler.event.post')
     def test_failed_rejudge_replaces_previous_best_result(self, post):

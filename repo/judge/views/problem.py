@@ -12,7 +12,7 @@ from django.contrib.auth.mixins import LoginRequiredMixin, PermissionRequiredMix
 from django.core.management.base import CommandError
 from django.core.exceptions import ObjectDoesNotExist, PermissionDenied
 from django.db import transaction
-from django.db.models import BooleanField, Case, IntegerField, OuterRef, Prefetch, Q, Subquery, Value, When
+from django.db.models import BooleanField, Case, Exists, IntegerField, OuterRef, Prefetch, Q, Subquery, Value, When
 from django.db.models.functions import Coalesce
 from django.db.utils import ProgrammingError
 from django.http import Http404, HttpResponse, HttpResponseForbidden, HttpResponseRedirect
@@ -390,6 +390,7 @@ class ProblemList(QueryStringSortMixin, TitleMixin, SolvedProblemMixin, ListView
     template_name = 'problem/list.html'
     paginate_by = 50
     prioritize_pinned = False
+    distinct_problem_filter = False
     unpinned_position = PinnedProblem.MAX_COUNT + 1
     sql_sort = frozenset(('points', 'ac_rate', 'user_count', 'code', 'date'))
     manual_sort = frozenset(('name', 'group', 'solved', 'type', 'editorial'))
@@ -400,8 +401,9 @@ class ProblemList(QueryStringSortMixin, TitleMixin, SolvedProblemMixin, ListView
 
     def get_paginator(self, queryset, per_page, orphans=0,
                       allow_empty_first_page=True, **kwargs):
+        # MariaDB can choose a faster plan for permission filters when the count uses distinct IDs.
         paginator = DiggPaginator(queryset, per_page, body=6, padding=2, orphans=orphans,
-                                  count=queryset.values('pk').count(),
+                                  count=queryset.values('pk').distinct().count(),
                                   allow_empty_first_page=allow_empty_first_page, **kwargs)
         queryset = queryset.add_i18n_name(self.request.LANGUAGE_CODE)
         if self.prioritize_pinned:
@@ -474,8 +476,9 @@ class ProblemList(QueryStringSortMixin, TitleMixin, SolvedProblemMixin, ListView
         return _filter
 
     def get_normal_queryset(self):
-        _filter = self.get_filter()
-        queryset = Problem.objects.filter(_filter).select_related('group').defer('description', 'summary')
+        queryset = Problem.objects.filter(self.get_filter()).select_related('group').defer('description', 'summary')
+        if self.distinct_problem_filter:
+            queryset = queryset.distinct()
 
         if self.profile is not None and self.hide_solved:
             queryset = queryset.exclude(id__in=user_completed_problem_ids(self.profile))
@@ -491,7 +494,10 @@ class ProblemList(QueryStringSortMixin, TitleMixin, SolvedProblemMixin, ListView
         if self.category is not None:
             queryset = queryset.filter(group__id=self.category)
         if self.selected_types:
-            queryset = queryset.filter(types__in=self.selected_types)
+            matching_types = Problem.types.through.objects.filter(
+                problem_id=OuterRef('pk'), problemtype_id__in=self.selected_types,
+            )
+            queryset = queryset.filter(Exists(matching_types))
         if 'search' in self.request.GET:
             self.search_query = query = ' '.join(self.request.GET.getlist('search')).strip()
             if query:
@@ -500,13 +506,14 @@ class ProblemList(QueryStringSortMixin, TitleMixin, SolvedProblemMixin, ListView
                 else:
                     queryset = queryset.filter(
                         Q(code__icontains=query) | Q(name__icontains=query) | Q(source__icontains=query) |
-                        Q(translations__name__icontains=query, translations__language=self.request.LANGUAGE_CODE))
+                        Q(translations__name__icontains=query, translations__language=self.request.LANGUAGE_CODE),
+                    ).distinct()
         self.prepoint_queryset = queryset
         if self.point_start is not None:
             queryset = queryset.filter(points__gte=self.point_start)
         if self.point_end is not None:
             queryset = queryset.filter(points__lte=self.point_end)
-        return queryset.distinct()
+        return queryset
 
     def get_queryset(self):
         return self.get_normal_queryset()
