@@ -504,9 +504,14 @@ class SubmissionsListBase(DiggPaginatorMixin, TitleMixin, ListView):
         context['show_problem'] = self.show_problem
 
         profile = self.request.profile
+        page_problem_ids = memo_lazy(lambda: {submission.problem_id for submission in context['submissions']}, set)
         context['completed_problem_ids'] = memo_lazy(lambda: user_completed_ids(profile), set) if authenticated else []
-        context['editable_problem_ids'] = memo_lazy(lambda: user_editable_ids(profile), set) if authenticated else []
-        context['tester_problem_ids'] = memo_lazy(lambda: user_tester_ids(profile), set) if authenticated else []
+        context['editable_problem_ids'] = memo_lazy(
+            lambda: user_editable_ids(profile, page_problem_ids), set,
+        ) if authenticated else []
+        context['tester_problem_ids'] = memo_lazy(
+            lambda: user_tester_ids(profile, page_problem_ids), set,
+        ) if authenticated else []
 
         # Owner streak badges: one batched summary query for the whole page.
         context['streak_enabled'] = enabled()
@@ -763,8 +768,8 @@ def single_submission(request):
         'streak_enabled': streak_enabled,
         'submission': submission,
         'completed_problem_ids': user_completed_ids(request.profile) if authenticated else [],
-        'editable_problem_ids': user_editable_ids(request.profile) if authenticated else [],
-        'tester_problem_ids': user_tester_ids(request.profile) if authenticated else [],
+        'editable_problem_ids': user_editable_ids(request.profile, (submission.problem_id,)) if authenticated else [],
+        'tester_problem_ids': user_tester_ids(request.profile, (submission.problem_id,)) if authenticated else [],
         'show_problem': show_problem,
         'problem_name': show_problem and submission.problem.translated_name(request.LANGUAGE_CODE),
         'profile_id': request.profile.id if authenticated else 0,

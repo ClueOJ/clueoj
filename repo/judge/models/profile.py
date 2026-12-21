@@ -446,8 +446,14 @@ class Profile(models.Model):
     remove_contest.alters_data = True
 
     def update_contest(self):
-        contest = self.current_contest
-        if contest is not None and (contest.ended or not contest.contest.is_accessible_by(self.user)):
+        if self.current_contest_id is None:
+            return
+        field = self._meta.get_field('current_contest')
+        if not field.is_cached(self):
+            participations = field.related_model._base_manager.db_manager(hints={'instance': self})
+            self.current_contest = participations.select_related('contest').get(pk=self.current_contest_id)
+        participation = self.current_contest
+        if participation is not None and (participation.ended or not participation.contest.is_accessible_by(self.user)):
             self.remove_contest()
 
     update_contest.alters_data = True

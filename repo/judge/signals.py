@@ -14,10 +14,10 @@ from django.dispatch import receiver
 from registration.models import RegistrationProfile
 from registration.signals import user_registered
 
-from judge.caching import finished_submission
+from judge.caching import NAVIGATION_BAR_CACHE_KEY, finished_submission
 from judge.models import BlogPost, Comment, Contest, ContestAnnouncement, ContestSubmission, EFFECTIVE_MATH_ENGINES, \
-    ExamScoreMilestone, ExamTag, ExamTagProblemPoint, Judge, Language, License, MiscConfig, Organization, Problem, ProblemData, Profile, Submission, \
-    WebAuthnCredential
+    ExamScoreMilestone, ExamTag, ExamTagProblemPoint, Judge, Language, License, MiscConfig, NavigationBar, \
+    Organization, Problem, ProblemData, Profile, Submission, WebAuthnCredential
 from judge.tasks import on_new_comment, rebuild_exam_progress_for_exam, rebuild_exams_snapshots, \
     sync_exam_progress_for_user_problem
 from judge.views.register import RegistrationView
@@ -357,6 +357,12 @@ def misc_config_update(sender, instance, **kwargs):
 @receiver(post_delete, sender=MiscConfig)
 def misc_config_delete(sender, instance, **kwargs):
     cache.delete('misc_config')
+
+
+@receiver(post_save, sender=NavigationBar)
+@receiver(post_delete, sender=NavigationBar)
+def navigation_bar_changed(sender, instance, using, **kwargs):
+    transaction.on_commit(lambda: cache.delete(NAVIGATION_BAR_CACHE_KEY), using=using)
 
 
 @receiver(post_save, sender=ContestSubmission)
