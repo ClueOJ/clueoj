@@ -1,5 +1,11 @@
 {% extends "user/base-users-table.html" %}
 
+{% block table_extra %}
+    {%- if organization_filter_options is defined %}
+        data-organization-filter-options='{{ organization_filter_options|tojson }}'
+    {%- endif %}
+{% endblock %}
+
 {% block user_name_display scoped %}
     {% if user.virtual > 0 %}
     {{ link_user(user) }}<sup class="virtual-participation" title="{{ _("%(cnt)s virtual participation of this user", cnt=ordinal(user.virtual)) }}">[{{user.virtual}}]</sup>
@@ -76,6 +82,9 @@
 {% endblock %}
 
 {% block row_extra %}
+    {% if organization_filter_ids is defined %}
+        data-organization-filter-ids="{{ organization_filter_ids.get(user.id, ())|join(',') }}"
+    {% endif %}
     {% if user.participation.is_disqualified %}
         class="disqualified"
     {% endif %}

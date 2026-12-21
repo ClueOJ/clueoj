@@ -23,6 +23,7 @@ from django.template.defaultfilters import date as date_filter, floatformat
 from django.template.loader import get_template
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.cache import add_never_cache_headers
 from django.utils.functional import cached_property
 from django.utils.html import escape, format_html
 from django.utils.safestring import mark_safe
@@ -913,6 +914,7 @@ class ContestRankingBase(ContestMixin, TitleMixin, DetailView):
     template_name = 'contest/ranking.html'
     ranking_table_template = get_template('contest/ranking-table.html')
     tab = None
+    allow_hidden_organization_filter = False
 
     def get_title(self):
         raise NotImplementedError()
@@ -933,12 +935,34 @@ class ContestRankingBase(ContestMixin, TitleMixin, DetailView):
         if self.object.offline_mode and (not self.can_edit):
             raise Http404()
 
+    @property
+    def can_filter_hidden_organizations(self):
+        return self.allow_hidden_organization_filter and self.request.user.is_superuser
+
+    def get_ranking_user_context(self, users):
+        if not self.can_filter_hidden_organizations:
+            return {'users': users}
+
+        users = list(users)
+        memberships = defaultdict(list)
+        organizations = {}
+        memberships_query = Profile.objects.filter(
+            pk__in={user.id for _, user in users}, organizations__isnull=False,
+        ).values_list('pk', 'organizations__pk', 'organizations__short_name',
+                      'organizations__name', 'organizations__is_unlisted')
+        for profile_id, org_id, short_name, name, is_unlisted in memberships_query:
+            memberships[profile_id].append(org_id)
+            organizations[org_id] = {'id': org_id, 'short_name': short_name, 'name': name, 'hidden': is_unlisted}
+
+        return {'users': users, 'organization_filter_ids': memberships,
+                'organization_filter_options': list(organizations.values())}
+
     def get_rendered_ranking_table(self):
         users, problems, total_ac = self.get_ranking_list()
 
         return self.ranking_table_template.render(request=self.request, context={
             'table_id': 'ranking-table',
-            'users': users,
+            **self.get_ranking_user_context(users),
             'problems': problems,
             'total_ac': total_ac,
             'contest': self.object,
@@ -956,6 +980,7 @@ class ContestRankingBase(ContestMixin, TitleMixin, DetailView):
 
         context['rendered_ranking_table'] = self.get_rendered_ranking_table()
         context['tab'] = self.tab
+        context['can_filter_hidden_organizations'] = self.can_filter_hidden_organizations
         return context
 
     def get(self, request, *args, **kwargs):
@@ -964,14 +989,18 @@ class ContestRankingBase(ContestMixin, TitleMixin, DetailView):
 
             self.check_can_see_own_scoreboard()
 
-            return HttpResponse(self.get_rendered_ranking_table(), content_type='text/plain')
-
-        return super().get(request, *args, **kwargs)
+            response = HttpResponse(self.get_rendered_ranking_table(), content_type='text/plain')
+        else:
+            response = super().get(request, *args, **kwargs)
+        if self.can_filter_hidden_organizations:
+            add_never_cache_headers(response)
+        return response
 
 
 class ContestRanking(ContestRankingBase):
     tab = 'ranking'
     show_virtual = False
+    allow_hidden_organization_filter = True
 
     def get_title(self):
         return _('%s Rankings') % self.object.name
@@ -992,6 +1021,7 @@ class ContestRanking(ContestRankingBase):
     @property
     def bypass_cache_ranking(self):
         return self.object.scoreboard_cache_timeout == 0 or self.can_edit or \
+            self.can_filter_hidden_organizations or \
             (self.request.user.is_authenticated and not self.object.can_see_full_scoreboard(self.request.user))
 
     def get_ranking_queryset(self):
@@ -1018,7 +1048,9 @@ class ContestRanking(ContestRankingBase):
 
     def get_ranking_list(self):
         if not self.object.can_see_full_scoreboard(self.request.user):
-            queryset = self.object.users.filter(user=self.request.profile, virtual=ContestParticipation.LIVE)
+            queryset = self.object.users.filter(user=self.request.profile, virtual=ContestParticipation.LIVE) \
+                .prefetch_related(Prefetch('user__organizations',
+                                           queryset=Organization.objects.filter(is_unlisted=False)))
             return get_contest_ranking_list(
                 self.request, self.object,
                 ranking_list=partial(base_contest_ranking_list, queryset=queryset),
@@ -1048,6 +1080,8 @@ class ContestRanking(ContestRankingBase):
 
 
 class ContestPublicRanking(ContestRanking):
+    allow_hidden_organization_filter = False
+
     def check_can_see_own_scoreboard(self):
         # ignore this check, we want to show the scoreboard to everyone
         pass

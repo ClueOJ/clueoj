@@ -54,6 +54,7 @@ class ConservativeRanking(ContestRankingBase):
     template_name = 'contest/conservative.html'
     tab = 'conservative'
     public_link = False
+    allow_hidden_organization_filter = True
 
     def get_title(self):
         return '%s - %s' % (self.object.name, _('Conservative Ranking'))
@@ -77,9 +78,10 @@ class ConservativeRanking(ContestRankingBase):
             show_virtual, self.request.LANGUAGE_CODE, contest.conservative_state,
             str(contest.has_hidden_subtasks) + str(contest.conservative_visibility) + (
                 contest.frozen_time.isoformat() if self.is_frozen else ''), SCORING_VERSION)
-        # Administrative cells contain CSRF tokens; never share/cache them.
+        # Administrative cells contain CSRF tokens. Organization filters can contain hidden memberships.
+        cacheable = not (self.can_edit or self.can_filter_hidden_organizations)
         lock_owned = False
-        if not self.can_edit:
+        if cacheable:
             stored = cache.get(key)
             if stored and time.time() - stored['at'] < 5:
                 return stored['html']
@@ -93,9 +95,10 @@ class ConservativeRanking(ContestRankingBase):
             config.get('scoring_version') != SCORING_VERSION for config in contest.conservative_config.values())
         if contest.conservative_state == 'ON' and not context['conservative_outdated']:
             users, problems, total_ac, incomplete = self.ranking(own_only, show_virtual)
-            context.update(users=users, problems=problems, total_ac=total_ac, conservative_incomplete=incomplete)
+            context.update(self.get_ranking_user_context(users), problems=problems, total_ac=total_ac,
+                           conservative_incomplete=incomplete)
         rendered = render_to_string('contest/conservative-table.html', context, request=self.request)
-        if not self.can_edit:
+        if cacheable:
             cache.set(key, {'html': rendered, 'at': time.time()}, 60)
             if lock_owned:
                 cache.delete(key + ':render')
@@ -179,6 +182,7 @@ class ConservativeRanking(ContestRankingBase):
 
 class PublicConservativeRanking(ConservativeRanking):
     public_link = True
+    allow_hidden_organization_filter = False
     dispatch = PublicRankingView.dispatch
     get_object = PublicRankingView.get_object
 
