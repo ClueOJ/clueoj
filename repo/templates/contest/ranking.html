@@ -72,6 +72,8 @@
                     }).done(function (data) {
                         {% if tab == 'conservative' %}
                             $('#conservative-output').html(data);
+                        {% elif tab == 'ranking' %}
+                            $('#ranking-table').replaceWith(data);
                         {% else %}
                             $('#ranking-table').html(data);
                         {% endif %}
@@ -80,7 +82,7 @@
                             $('#show-personal-info-checkbox').prop('checked', true);
                         }
                         {% if tab in ('ranking', 'conservative') %}
-                            window.applyRankingFilter();
+                            window.refreshRankingFilter();
                         {% endif %}
                         window.enableAdminOperations();
                     }).always(function () {
@@ -169,6 +171,12 @@
                 $("a#frozen_alert").click();
             }
 
+            {% if tab in ('ranking', 'conservative') %}
+            const canFilterHiddenOrganizations = {{ can_filter_hidden_organizations|tojson }};
+            const organizationFilterKey = canFilterHiddenOrganizations
+                ? `filter-selected-org-ids-${contest_key}-{{ request.user.pk }}`
+                : `filter-selected-orgs-${contest_key}`;
+
             // hack to keep scroll position after selecting option
             // https://stackoverflow.com/questions/55045146/select2-do-not-scroll-on-selection
             // scrollAfterSelect is only available after v4.0.6
@@ -222,25 +230,20 @@
                 }
 
                 $('#filter-by-organization-button').click(function () {
+                    if (!$('#org-check-list-wrapper').is(':visible')) {
+                        updateOrganizationOptions();
+                    }
                     $('#org-check-list-wrapper').toggle();
                     $('#org-check-list').select2('open');
                 });
             });
 
-            if (localStorage.getItem(`filter-cleared-${contest_key}`) === null) {
-                localStorage.setItem(`filter-cleared-${contest_key}`, 'true');
-            }
-
-            if (localStorage.getItem(`filter-selected-orgs-${contest_key}`) === null) {
-                localStorage.setItem(`filter-selected-orgs-${contest_key}`, []);
-            }
-
             $('#apply-organization-filter').click(function () {
                 $('#org-check-list-wrapper').hide();
 
-                let selected_orgs = $('#org-check-list').val().map(x => x.trim());
-                localStorage.setItem(`filter-selected-orgs-${contest_key}`, selected_orgs);
-                window.applyRankingFilter();
+                const selectedOrganizations = $('#org-check-list').val() || [];
+                localStorage.setItem(organizationFilterKey, JSON.stringify(selectedOrganizations));
+                applyRankingFilter();
             });
 
             $('#clear-organization-filter').click(function () {
@@ -267,106 +270,90 @@
                 }
 
                 // check if the clicked area is the checklist or not
-                if ($('#org-dropdown-check-list').has(e.target).length === 0) {
+                if ($('#org-check-list-wrapper').is(':visible') && $('#org-dropdown-check-list').has(e.target).length === 0) {
                     $('#apply-organization-filter').click();
                 }
             });
 
-            window.getOrganizationCodes = function () {
-                let org_list = []
-
-                $('#ranking-table > tbody > *').each(function () {
-                    let org_anchor = $(this).find("div > div > .personal-info > .organization > a")[0];
-
-                    if (org_anchor) {
-                        org_list.push(org_anchor.text);
-                    }
-                });
-
-                org_list.sort();
-                org_list.push("Other");
-
-                org_list = new Set(org_list);
-
-                let org_options = $('#org-check-list');
-                org_options.empty();
-
-                org_list.forEach(function (org) {
-                    org_options.append(
-                        `<option value="${org}">${org}</option>`
-                    );
-                });
-            };
-
-            window.getOrganizationCodes();
-
-            function extractCurrentAbsRank(row_text) {
-                let paren_surround_text = row_text.match(/\(([^)]+)\)/);
-                let current_abs_rank
-                    = (paren_surround_text !== null)
-                    ? paren_surround_text[1]
-                    : row_text;
-                return current_abs_rank;
+            function getSelectedOrganizations() {
+                const saved = localStorage.getItem(organizationFilterKey);
+                if (!saved) return [];
+                try {
+                    const selection = JSON.parse(saved);
+                    if (Array.isArray(selection)) return selection;
+                } catch (error) {
+                    // Older versions saved the visible organization names as a comma-separated list.
+                }
+                return saved.split(',').filter(Boolean);
             }
 
-            window.clearRankingFilter = function () {
-                if (localStorage.getItem(`filter-cleared-${contest_key}`) == 'true') {
-                    return;
+            function getPublicOrganization(row) {
+                return row.find('.personal-info .organization > a').text().trim();
+            }
+
+            function updateOrganizationOptions() {
+                const checklist = $('#org-check-list');
+                checklist.empty();
+
+                if (canFilterHiddenOrganizations) {
+                    const options = JSON.parse($('#ranking-table').attr('data-organization-filter-options') || '[]');
+                    const hiddenLabel = {{ _('Hidden')|tojson }};
+                    const choices = options.map(function (org) {
+                        const name = org.short_name === org.name ? org.name : `${org.short_name} · ${org.name}`;
+                        return [org.hidden ? `${name} (${hiddenLabel})` : name, String(org.id)];
+                    });
+                    choices.sort(([left], [right]) => left.localeCompare(right));
+                    choices.forEach(([label, id]) => checklist.append(new Option(label, id)));
+                } else {
+                    const names = $('#ranking-table > tbody > tr[id]').map(function () {
+                        return getPublicOrganization($(this));
+                    }).get().filter(Boolean);
+                    new Set(names.sort()).forEach(function (name) {
+                        if (name !== 'Other') checklist.append(new Option(name, name));
+                    });
                 }
+                checklist.append(new Option('Other', 'Other'));
+                checklist.val(getSelectedOrganizations()).trigger('change');
+            }
 
+            function applyRankingFilter() {
+                const selectedOrganizations = new Set(getSelectedOrganizations());
+                let rank = 0;
+                let previousRank;
                 $('#ranking-table > tbody > tr[id]').each(function () {
-                    $(this).show();
-                    $(this).find("td")[0].innerHTML = extractCurrentAbsRank($(this).find("td")[0].innerText);
-                });
-
-                localStorage.setItem(`filter-cleared-${contest_key}`, 'true');
-            };
-
-            window.applyRankingFilter = function () {
-                let counter = 0;
-                let previous_abs_rank = -1;
-                let selected_orgs = localStorage.getItem(`filter-selected-orgs-${contest_key}`);
-
-                if (!selected_orgs.length) {
-                    window.clearRankingFilter();
-                    return;
-                }
-
-                $('#ranking-table > tbody > tr[id]').each(function () {
-                    let row = $(this);
-
-                    let org_anchor = row.find("div > div > .personal-info > .organization > a")[0];
-                    let org = org_anchor ? org_anchor.text : 'Other';
-
-                    if (!selected_orgs.includes(org.trim())) {
-                        row.hide();
+                    const row = $(this);
+                    const rankCell = row.children('td').first();
+                    const rankText = rankCell.text().trim();
+                    const absoluteRank = rankText.match(/\(([^)]+)\)/)?.[1] || rankText;
+                    if (!selectedOrganizations.size) {
+                        row.show();
+                        rankCell.text(absoluteRank);
                         return;
                     }
 
-                    row.show();
-                    let current_abs_rank = extractCurrentAbsRank(row.find("td")[0].innerText);
+                    const publicOrganization = getPublicOrganization(row);
+                    const organizationIds = (row.attr('data-organization-filter-ids') || '').split(',');
+                    const matches = canFilterHiddenOrganizations
+                        ? organizationIds.some(id => selectedOrganizations.has(id)) ||
+                            (!publicOrganization && selectedOrganizations.has('Other'))
+                        : selectedOrganizations.has(publicOrganization || 'Other');
+                    row.toggle(matches);
+                    if (!matches) return;
 
-                    if (previous_abs_rank == -1 || previous_abs_rank != current_abs_rank) {
-                        ++counter;
-                    }
-
-                    row.find("td")[0].innerHTML = `${counter}<br>(${current_abs_rank})`;
-                    previous_abs_rank = current_abs_rank;
+                    if (previousRank !== absoluteRank) ++rank;
+                    rankCell.text(rank).append(document.createElement('br'), document.createTextNode(`(${absoluteRank})`));
+                    previousRank = absoluteRank;
                 });
+            }
 
-                if (counter > 0) {
-                    localStorage.setItem(`filter-cleared-${contest_key}`, 'false');
+            window.refreshRankingFilter = function () {
+                if (!$('#org-check-list-wrapper').is(':visible') || !$('#org-check-list option').length) {
+                    updateOrganizationOptions();
                 }
+                applyRankingFilter();
             };
-
-            window.applyRankingFilter();
-
-            window.restoreChecklistOptions = function () {
-                let selected_orgs = localStorage.getItem(`filter-selected-orgs-${contest_key}`).split(',');
-                $('#org-check-list').val(selected_orgs).trigger('change');
-            };
-
-            window.restoreChecklistOptions();
+            window.refreshRankingFilter();
+            {% endif %}
 
             window.enableAdminOperations = function () {
                 $('a.disqualify-participation').click(function (e) {

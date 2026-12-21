@@ -1,5 +1,5 @@
 {% spaceless %}
-<table {% if table_id %}id="{{ table_id }}"{% endif %} class="users-table table striped">
+<table {% if table_id %}id="{{ table_id }}"{% endif %} class="users-table table striped"{% block table_extra %}{% endblock %}>
     <thead>
         <tr>
             <th class="header rank" style="width: 5%;">{{ rank_header or _("Rank") }}</th>
