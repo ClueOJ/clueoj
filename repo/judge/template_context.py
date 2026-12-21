@@ -3,9 +3,11 @@ from functools import partial
 from django.conf import settings
 from django.contrib.auth.context_processors import PermWrapper
 from django.contrib.sites.shortcuts import get_current_site
+from django.core.cache import cache
 from django.utils.functional import SimpleLazyObject, new_method_proxy
 
 from judge import event_poster as event
+from judge.caching import NAVIGATION_BAR_CACHE_KEY
 from judge.utils.caniuse import CanIUse, SUPPORT
 from .models import NavigationBar, Profile
 
@@ -52,8 +54,11 @@ def comet_location(request):
             'EVENT_LAST_MSG': event.last()}
 
 
-def __nav_tab(path):
-    nav_items = list(NavigationBar.objects.all())
+def navigation_bar_items():
+    return cache.get_or_set(NAVIGATION_BAR_CACHE_KEY, lambda: list(NavigationBar.objects.all()), 3600)
+
+
+def __nav_tab(path, nav_items):
     best_match = None
     best_score = None
 
@@ -81,14 +86,20 @@ def __nav_tab(path):
                 best_match = item
                 best_score = score
 
-    return best_match.get_ancestors(include_self=True).values_list('key', flat=True) if best_match else []
+    if best_match is None:
+        return []
+    return [
+        item.key for item in nav_items
+        if item.tree_id == best_match.tree_id and item.lft <= best_match.lft and item.rght >= best_match.rght
+    ]
 
 
 def general_info(request):
     path = request.get_full_path()
+    nav_bar = FixedSimpleLazyObject(navigation_bar_items)
     return {
-        'nav_tab': FixedSimpleLazyObject(partial(__nav_tab, request.path)),
-        'nav_bar': NavigationBar.objects.all(),
+        'nav_tab': FixedSimpleLazyObject(partial(__nav_tab, request.path, nav_bar)),
+        'nav_bar': nav_bar,
         'LOGIN_RETURN_PATH': '' if path.startswith('/accounts/') else path,
         'perms': PermWrapper(request.user),
         'HAS_WEBAUTHN': bool(settings.WEBAUTHN_RP_ID),

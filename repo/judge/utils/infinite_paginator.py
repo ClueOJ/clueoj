@@ -1,6 +1,7 @@
 import collections.abc
 import inspect
 from math import ceil
+from sys import maxsize
 
 from django.core.paginator import EmptyPage, InvalidPage
 from django.http import Http404
@@ -103,8 +104,16 @@ class DummyPaginator:
 
 
 def infinite_paginate(queryset, page, page_size, pad_pages, paginator=None):
-    if page < 1:
+    if not 1 <= page <= maxsize // page_size:
         raise EmptyPage()
+    if pad_pages == 0:
+        start = (page - 1) * page_size
+        matches = list(queryset[start:start + page_size + 1])
+        if page > 1 and not matches:
+            raise EmptyPage()
+        return InfinitePage(matches[:page_size], page, queryset, page_size, pad_pages, paginator,
+                            lookahead_count=int(len(matches) > page_size))
+
     sliced = queryset[(page - 1) * page_size:page * page_size]
     if page > 1 and not sliced:
         raise EmptyPage()

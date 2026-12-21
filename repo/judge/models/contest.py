@@ -504,14 +504,13 @@ class Contest(models.Model):
         pass
 
     def access_check(self, user):
-        # Do unauthenticated check here so we can skip authentication checks later on.
+        if self.is_visible and not self.is_private and not self.is_organization_private:
+            return
+
         if not user.is_authenticated:
-            # Unauthenticated users can only see visible, non-private contests
             if not self.is_visible:
                 raise self.Inaccessible()
-            if self.is_private or self.is_organization_private:
-                raise self.PrivateContest()
-            return
+            raise self.PrivateContest()
 
         # If the user can view or edit all contests
         if user.has_perm('judge.see_private_contest') or user.has_perm('judge.edit_all_contest'):
@@ -528,10 +527,6 @@ class Contest(models.Model):
         # Contest is not publicly visible
         if not self.is_visible:
             raise self.Inaccessible()
-
-        # Contest is not private
-        if not self.is_private and not self.is_organization_private:
-            return
 
         if self.view_contest_scoreboard.filter(id=user.profile.id).exists():
             return

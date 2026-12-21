@@ -1,6 +1,7 @@
 from django.contrib import admin
 from django.contrib.auth.models import User
 from django.contrib.flatpages.admin import FlatPageAdmin as OldFlatPageAdmin, FlatpageForm as OldFlatpageForm
+from django.core.cache import cache
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db.models import Q
 from django.forms import BaseInlineFormSet, ModelChoiceField, ModelForm
@@ -11,6 +12,7 @@ from django.utils.translation import gettext_lazy as _
 from mptt.admin import DraggableMPTTAdmin
 from reversion.admin import VersionAdmin
 
+from judge.caching import NAVIGATION_BAR_CACHE_KEY
 from judge.dblock import LockModel
 from judge.models import NavigationBar, PinnedProblem, Problem, SiteContentSettings
 from judge.views.select2 import Select2View
@@ -184,6 +186,7 @@ class NavigationBarAdmin(DraggableMPTTAdmin):
         if self.__save_model_calls:
             with LockModel(write=(NavigationBar,)):
                 NavigationBar.objects.rebuild()
+            cache.delete(NAVIGATION_BAR_CACHE_KEY)
         return result
 
 

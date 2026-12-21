@@ -1,5 +1,3 @@
-from sys import maxsize
-
 from django.core.exceptions import ImproperlyConfigured
 from django.db.models import F, Q
 from django.http import Http404, JsonResponse
@@ -9,6 +7,7 @@ from django.views.generic.list import BaseListView
 
 from judge.jinja2.gravatar import gravatar
 from judge.models import Comment, Contest, ExamTag, Organization, Problem, Profile
+from judge.utils.infinite_paginator import InfinitePaginationMixin
 from judge.utils.problem_mirror import get_mirrorable_source_queryset
 
 
@@ -27,7 +26,16 @@ def _get_organization_user_queryset(org_pk, term):
     return qs
 
 
-class Select2View(BaseListView):
+class Select2PaginationMixin(InfinitePaginationMixin):
+    pad_pages = 0
+
+    @property
+    def use_infinite_pagination(self):
+        page = self.kwargs.get(self.page_kwarg) or self.request.GET.get(self.page_kwarg)
+        return page != 'last'
+
+
+class Select2View(Select2PaginationMixin, BaseListView):
     paginate_by = 20
 
     def get(self, request, *args, **kwargs):
@@ -155,27 +163,6 @@ class ProblemSelect2View(Select2View):
 
 
 class MirrorProblemSelect2View(Select2View):
-    def get(self, request, *args, **kwargs):
-        self.term = kwargs.get('term', request.GET.get('term', ''))
-        page = request.GET.get('page') or '1'
-        if page == 'last':
-            return super().get(request, *args, **kwargs)
-        try:
-            page = int(page)
-        except ValueError as exc:
-            raise Http404() from exc
-        if not 1 <= page <= maxsize // self.paginate_by:
-            raise Http404()
-
-        start = (page - 1) * self.paginate_by
-        matches = list(self.get_queryset()[start:start + self.paginate_by + 1])
-        if page > 1 and not matches:
-            raise Http404()
-        return JsonResponse({
-            'results': [{'id': obj.pk, 'text': self.get_name(obj)} for obj in matches[:self.paginate_by]],
-            'more': len(matches) > self.paginate_by,
-        })
-
     def get_name(self, obj):
         return '%s - %s' % (obj.code, obj.name)
 
@@ -202,7 +189,7 @@ class CommentSelect2View(Select2View):
         return Comment.objects.filter(page__icontains=self.term)
 
 
-class UserSearchSelect2View(BaseListView):
+class UserSearchSelect2View(Select2PaginationMixin, BaseListView):
     paginate_by = 20
 
     def get_queryset(self):
