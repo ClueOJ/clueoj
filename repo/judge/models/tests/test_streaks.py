@@ -4,7 +4,7 @@ import io
 import tempfile
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 from threading import Barrier, Event
@@ -25,12 +25,13 @@ from django.utils import timezone
 from judge.models import (Language, Problem, Submission, SubmissionBatchResult, SubmissionTestCase,
                           StreakContribution, StreakDay, StreakRun, StreakSummary,
                           StreakEpoch, StreakEvent, StreakProgress, ExamTag)
-from judge.models.tests.util import CommonDataMixin, create_problem, create_contest, create_user
+from judge.models.tests.util import (CommonDataMixin, create_problem, create_contest, create_contest_participation,
+                                     create_user)
 from judge.tasks.streaks import drain_streak_work
 from judge.utils.streaks import (prepare_streak_run, record_completion, process_event, public_summary,
                                 public_summary_map, leaderboard_annotations, score_decimal,
                                 streak_day, STREAK_TIMEZONE_NAME, publish_offline_streaks)
-from judge.views.streaks import _calendar_cache
+from judge.views.streaks import _calendar_cache, build_calendar
 
 
 class AchievementMixin:
@@ -560,6 +561,9 @@ class StreakTests(AchievementMixin, CommonDataMixin, TestCase):
     def test_public_calendar_targets_requested_user_for_every_viewer(self, static_open):
         static_open.return_value.read.return_value = b''
         self.earn(30)
+        owner = self.users['normal']
+        owner.email = 'private-streak-contact@example.org'
+        owner.save(update_fields=['email'])
         url = reverse('user_streaks', args=[self.users['normal'].username])
         self.profile.timezone = 'Pacific/Pago_Pago'
         self.profile.save(update_fields=['timezone'])
@@ -578,6 +582,50 @@ class StreakTests(AchievementMixin, CommonDataMixin, TestCase):
                 self.assertEqual(response.context['streak_timezone'], STREAK_TIMEZONE_NAME)
                 self.assertContains(response, STREAK_TIMEZONE_NAME)
                 self.assertNotContains(response, 'My streak')
+                if viewer == owner or (viewer and viewer.is_superuser):
+                    self.assertContains(response, owner.email)
+                else:
+                    self.assertNotContains(response, owner.email)
+
+    def test_calendar_joins_profile_and_summary_and_skips_rating_history(self):
+        username = self.users['normal'].username
+        contest = create_contest(key='streakrating')
+        participation = create_contest_participation(contest=contest, user=self.profile)
+        rating = self.profile.ratings.create(contest=contest, participation=participation, rank=1,
+                                             rating=1500, mean=1500, performance=1500, last_rated=self.base)
+        self.profile.rating = rating.rating
+        self.profile.save(update_fields=['rating'])
+        url = reverse('user_streaks', args=[username])
+        for longest in (0, 1):
+            if longest:
+                self.earn(37)
+            with CaptureQueriesContext(connection) as queries:
+                response = self.client.get(url)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.context['streak']['longest'], longest)
+            self.assertIn('rank', response.context)
+            sql = [query['sql'].lower() for query in queries]
+            summaries = [query for query in sql if 'judge_streaksummary' in query]
+            self.assertEqual(len(summaries), 1)
+            self.assertIn('judge_profile', summaries[0])
+            self.assertIn('auth_user', summaries[0])
+            self.assertFalse(any('judge_rating' in query for query in sql))
+        about = self.client.get(reverse('user_page', args=[username]))
+        self.assertEqual(about.context['rating'], rating)
+        self.assertContains(about, 'id="rating-chart"')
+
+    def test_annual_grid_covers_leap_day_and_partial_weeks(self):
+        for year in (2023, 2024, 2012):  # 2012 spans 54 Monday-first weeks.
+            first, last = date(year, 1, 1), date(year, 12, 31)
+            calendar = build_calendar(year, last, [(first - timedelta(days=1), first, 2)])
+            self.assertNotIn('months', calendar)
+            cells = [cell for week in calendar['weeks'] for cell in week]
+            days = [cell['date'] for cell in cells if not cell['blank']]
+            self.assertEqual(days, [first + timedelta(days=i) for i in range((last - first).days + 1)])
+            self.assertEqual(cells[0]['date'].weekday(), 0)
+            self.assertEqual(cells[-1]['date'].weekday(), 6)
+            self.assertEqual([cell['date'] for cell in cells if cell['kept']], [first])
+            self.assertEqual([cell['date'] for cell in cells if cell['today']], [last])
 
     def test_streak_tab_is_visible_on_other_users_profiles(self):
         url = reverse('user_page', args=[self.users['normal'].username])
@@ -670,7 +718,10 @@ class StreakTests(AchievementMixin, CommonDataMixin, TestCase):
         url = reverse('user_streaks', args=[self.users['normal'].username])
         query = {'year': earned_day.year, 'day': empty_day.isoformat()}
         initial = self.client.get(url, query)
-        self.assertContains(initial, 'day=%s#streak-day' % earned_day.isoformat())
+        self.assertContains(initial, 'day=%s#streak-day' % earned_day.isoformat(), count=1)
+        self.assertContains(initial, 'data-month-start', count=12)
+        self.assertContains(initial, '<div class="streak-month-grid"></div>', count=1)
+        self.assertNotContains(initial, 'class="streak-day ')
         self.assertNotContains(initial, 'day=%s#streak-day' % empty_day.isoformat())
         first_year = streak_day(self.epoch.started_at).year
         first_calendar = self.client.get(url, {'year': first_year})

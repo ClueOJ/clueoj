@@ -78,6 +78,22 @@ responses retain no-store headers because evidence rechecks current publication
 policy; private problems and withheld results remain excluded.
 The member leaderboard omits current/record streak columns and streak sorting.
 
+### Calendar rendering
+
+The streak tab loads the profile, account and optional streak summary together.
+It keeps the points rank in the sidebar and skips contest rating statistics.
+The server renders one Monday-first year grid. The browser builds the selected
+month from the first-day markers in that grid, preserving the server's dates,
+accessible labels and evidence links. Without JavaScript the year grid and
+earned-day links remain available.
+
+Only the year grid is cached, keyed by language, year, Vietnam date and runs.
+Keep the viewer-specific sidebar, selected date and evidence outside this
+fragment. Publish the matching `streaks.js` and copy `repo/robots.txt` to
+`/assets/robots.txt` when updating the site. The crawler rules cover query
+strings with either spelling of the trailing slash and leave the main calendar
+URL open.
+
 ## Storage and worker
 
 Migration 0251 adds `StreakEpoch`, `StreakProgress`, and `StreakEvent`; it does not

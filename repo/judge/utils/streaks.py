@@ -356,10 +356,16 @@ def _public_summary(profile, summary, now):
             'tier': _tier(current), 'updated_at': summary.updated_at if summary else None}
 
 
-def public_summary(profile, now=None):
+def public_summary(profile, now=None, *, use_related=False):
     if profile.is_unlisted:
         return None
-    summary = StreakSummary.objects.filter(user_id=profile.pk).first() if enabled() else None
+    summary = None
+    if enabled():
+        # Views may reuse a joined snapshot. Writers can need a fresh read after an award.
+        if use_related:
+            summary = getattr(profile, 'streaksummary', None)
+        else:
+            summary = StreakSummary.objects.filter(user_id=profile.pk).first()
     return _public_summary(profile, summary, now or timezone.now())
 
 
