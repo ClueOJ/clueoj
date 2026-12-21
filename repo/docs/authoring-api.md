@@ -65,7 +65,7 @@ python -m venv .venv-authoring
 | `get_invocation_report` | `GET problems/{code}/invocations/{id}` | Trạng thái, đối chiếu kỳ vọng toàn bài và từng nhóm, lỗi biên dịch hoặc dispatch. Dùng `offset` và `limit` (tối đa 200) để lấy thêm dòng chi tiết. |
 | `unlock_tests` | `POST problems/{code}/tests/unlock` | Mở khóa để Apply bộ test thay thế. Có thể hủy submission đang chấm trên bộ test đó. |
 | `submit_solution` | `POST problems/{code}/submissions` | Multipart có file `source` và UUID `request_key` tùy chọn. Cần quyền `submit_solution`. HTTP 202 trả trạng thái hiện tại và `submission_id`. |
-| `get_submission_result` | `GET problems/{code}/submissions/{submission_id}` | Trạng thái, verdict, điểm, thời gian, bộ nhớ và thông báo của judge. Cần quyền `read_submission`. |
+| `get_submission_result` | `GET problems/{code}/submissions/{submission_id}` | Kết quả chung hoặc đọc `detail=subtasks` và `detail=cases` với phân trang. Cần quyền `read_submission`. |
 
 Để chọn Nhóm bài và Dạng đề, lấy ID từ `groups` và `types` trong kết quả
 `list_problem_taxonomy`. Gửi một `group_id` và danh sách `type_ids` khi tạo
@@ -169,3 +169,9 @@ tối đa 60 giây. Kết quả có `submission_id`, `url`, `language`, `status`
 judge cung cấp. Khi `done=false` hoặc có `poll_error`, gọi `get_submission_result` với `code`
 và `submission_id` để đọc lại. Nếu cần thử lại thao tác nộp sau lỗi kết nối, dùng lại cùng
 UUID `request_key` và cùng nội dung file với token đã gửi.
+
+Dùng `detail="subtasks"` để lấy verdict và điểm chốt của từng subtask, hoặc
+`detail="cases"` để đọc từng case đã được judge ghi nhận. Ở chế độ `cases`,
+có thể lọc bằng `batch_id`, với `0` là các case đứng riêng. Dùng `next_offset`
+để phân trang, với `limit` từ 1 đến 200. Xem ví dụ trong
+[hướng dẫn bot nộp bài luyện tập](mcp-practice-bot.md#đọc-theo-subtask-hoặc-từng-case).

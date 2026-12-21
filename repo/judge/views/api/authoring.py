@@ -23,7 +23,8 @@ from judge.utils.authoring import (AuthoringConflict, apply_test_data, check_aut
                                    check_authoring_problem_metadata, check_fields, configure_sources,
                                    create_problem_draft, update_problem_draft, update_test_checker)
 from judge.utils.authoring_submission import (SUBMISSION_MAX_BYTES, SubmissionJudgeUnavailable, SubmissionQueueFull,
-                                              create_practice_submission, read_solution_file)
+                                              create_practice_submission, read_case_page, read_solution_file,
+                                              read_subtask_page)
 from judge.utils.invocation_report import build_report
 from judge.utils.invocations import create_invocation, full_layout
 from judge.utils.mcp import find_token, record_request
@@ -316,4 +317,22 @@ def submission_result(request, user, code, submission_id):
         problem__code=code, problem__is_organization_private=False, mcp_submission__isnull=False,
     )
     request.mcp_submission_id = submission.pk
-    return JsonResponse(describe_submission(submission, code))
+    data = describe_submission(submission, code)
+    detail = forms.ChoiceField(choices=[(choice, choice) for choice in ('summary', 'subtasks', 'cases')]).clean(
+        request.GET.get('detail', 'summary'),
+    )
+    batch_id = forms.IntegerField(min_value=0, max_value=2**31 - 1, required=False).clean(request.GET.get('batch_id'))
+    if batch_id is not None and detail != 'cases':
+        raise ValidationError('batch_id is only available with detail=cases.')
+    if detail == 'summary':
+        return JsonResponse(data)
+
+    offset = forms.IntegerField(min_value=0, max_value=2**31 - 1).clean(request.GET.get('offset', '0'))
+    limit = forms.IntegerField(min_value=1, max_value=200).clean(request.GET.get('limit', '100'))
+    if detail == 'subtasks':
+        rows, total = read_subtask_page(submission, offset, limit)
+    else:
+        rows, total = read_case_page(submission, offset, limit, batch_id)
+    end = offset + len(rows)
+    return JsonResponse({**data, detail: rows, 'offset': offset, 'limit': limit, 'total_count': total,
+                         'next_offset': end if rows and end < total else None})
