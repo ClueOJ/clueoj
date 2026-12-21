@@ -10,6 +10,12 @@
     const params = new URLSearchParams(window.location.search);
     const requested = params.get('view');
     const month = Number(params.get('month'));
+    const selectedDay = page.querySelector('#streak-day');
+    if (selectedDay) {
+        page.querySelectorAll('[data-streak-day]').forEach(cell => {
+            if (cell.dataset.streakDay === selectedDay.dataset.day) cell.classList.add('selected');
+        });
+    }
     if (month >= 1 && month <= 12 && Number.isInteger(month)) select.value = String(month);
     function updateMonth() {
         months.forEach(panel => { panel.hidden = panel.dataset.month !== select.value; });

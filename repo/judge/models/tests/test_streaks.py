@@ -558,6 +558,42 @@ class StreakTests(AchievementMixin, CommonDataMixin, TestCase):
         self.assertEqual(evidence[0]['submission'].pk, sub.pk)
         self.assertEqual((evidence[0]['before'], evidence[0]['after']), (0, 37))
 
+    @patch('judge.views.streaks.build_calendar')
+    def test_calendar_rejects_dates_before_streak_tracking(self, build_calendar):
+        first_day = streak_day(self.epoch.started_at)
+        previous_day = first_day - timedelta(days=1)
+        url = reverse('user_streaks', args=[self.users['normal'].username])
+        for query in ({'year': first_day.year - 1}, {'year': previous_day.year, 'day': previous_day.isoformat()}):
+            response = self.client.get(url, query)
+            self.assertEqual(response.status_code, 404)
+            self.assertEqual(response['Content-Type'], 'text/plain; charset=utf-8')
+            self.assertIn('no-store', response['Cache-Control'])
+        build_calendar.assert_not_called()
+
+    @override_settings(CACHES={'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+                                          'LOCATION': 'streak-calendar-fragment-test'}})
+    def test_calendar_reuses_grid_and_only_links_earned_days(self):
+        self.earn(37)
+        earned_day = self.days()[0]
+        offset = 1 if earned_day.month != 12 or earned_day.day != 31 else -1
+        empty_day = earned_day + timedelta(days=offset)
+        url = reverse('user_streaks', args=[self.users['normal'].username])
+        query = {'year': earned_day.year, 'day': empty_day.isoformat()}
+        initial = self.client.get(url, query)
+        self.assertContains(initial, 'day=%s#streak-day' % earned_day.isoformat())
+        self.assertNotContains(initial, 'day=%s#streak-day' % empty_day.isoformat())
+        first_year = streak_day(self.epoch.started_at).year
+        first_calendar = self.client.get(url, {'year': first_year})
+        self.assertIsNone(first_calendar.context['previous_year'])
+        with patch('judge.views.streaks.build_calendar') as build_calendar:
+            selected = self.client.get(url, {'year': earned_day.year, 'day': earned_day.isoformat()})
+            self.assertContains(selected, 'class="streak-heat-grid"')
+            self.assertContains(selected, 'data-day="%s"' % earned_day.isoformat())
+            self.assertEqual(len(selected.context['contributions']), 1)
+            build_calendar.assert_not_called()
+        self.earn(55, day=offset)
+        self.assertContains(self.client.get(url, query), 'day=%s#streak-day' % empty_day.isoformat())
+
     def test_public_calendar_keeps_days_but_hides_private_or_offline_evidence(self):
         sub = self.earn(37)
         url = reverse('user_streaks', args=[self.users['normal'].username])
