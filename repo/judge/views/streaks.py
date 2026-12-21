@@ -1,25 +1,89 @@
 from datetime import date, timedelta
 
 from django.core.paginator import Paginator
-from django.http import Http404
+from django.http import Http404, HttpResponseNotFound
 from django.utils import timezone
 from django.utils.decorators import method_decorator
 from django.utils.formats import date_format
+from django.utils.functional import SimpleLazyObject, cached_property
 from django.utils.translation import gettext as _
 from django.views.decorators.cache import never_cache
 
-from judge.models import Profile, StreakContribution, StreakRun, StreakEvent, Submission
-from judge.utils.streaks import STREAK_TIMEZONE_NAME, _tier, enabled, results_published
+from judge.models import Profile, StreakContribution, StreakEpoch, StreakEvent, StreakRun, Submission
+from judge.utils.streaks import STREAK_TIMEZONE_NAME, _tier, enabled, results_published, streak_day
 from judge.views.user import UserPage
+
+
+def build_calendar(year, today, runs):
+    first, last = date(year, 1, 1), date(year, 12, 31)
+    lengths = {}
+    for start, end, length in runs:
+        day = max(start, first)
+        end = min(end, last)
+        while day <= end:
+            lengths[day] = length
+            day += timedelta(days=1)
+
+    def cell(day, blank):
+        length = lengths.get(day, 0) if not blank else 0
+        return {'date': day, 'blank': blank, 'kept': length > 0, 'length': length,
+                'tier': _tier(length) if length else '', 'today': day == today, 'future': day > today}
+
+    weeks, month_labels = [], []
+    cursor = first - timedelta(days=first.weekday())
+    while cursor <= last:
+        days = [cursor + timedelta(days=offset) for offset in range(7)]
+        weeks.append([cell(day, day.year != year) for day in days])
+        # Numeric month labels stay narrow over the heatmap columns.
+        month_labels.append(next((str(day.month) for day in days if day.year == year and day.day == 1), ''))
+        cursor += timedelta(days=7)
+
+    months = []
+    for month in range(1, 13):
+        start = date(year, month, 1)
+        start -= timedelta(days=start.weekday())
+        days = [start + timedelta(days=offset) for offset in range(42)]
+        months.append([cell(day, day.month != month) for day in days])
+    return {'weeks': weeks, 'month_labels': month_labels, 'months': months}
 
 
 @method_decorator(never_cache, name='dispatch')
 class UserStreakPage(UserPage):
     template_name = 'user/user-streaks.html'
 
+    @cached_property
+    def calendar_today(self):
+        return streak_day()
+
+    @cached_property
+    def calendar_selection(self):
+        today = self.calendar_today
+        try:
+            year = int(self.request.GET.get('year', today.year))
+        except ValueError:
+            year = today.year
+        year = max(1971, min(today.year, year))
+        try:
+            selected = date.fromisoformat(self.request.GET.get('day', ''))
+        except ValueError:
+            selected = None
+        if selected and (selected.year != year or selected > today):
+            selected = None
+        return year, selected
+
+    @cached_property
+    def first_streak_day(self):
+        started_at = StreakEpoch.objects.filter(pk=1).values_list('started_at', flat=True).first()
+        return streak_day(started_at) if started_at is not None else None
+
     def dispatch(self, request, *args, **kwargs):
-        if (not enabled() or
-                Profile.objects.filter(user__username=kwargs.get('user'), is_unlisted=True).exists()):
+        if not enabled():
+            raise Http404
+        year, selected = self.calendar_selection
+        first_day = self.first_streak_day
+        if first_day and (year < first_day.year or (selected and selected < first_day)):
+            return HttpResponseNotFound(_('No streak data yet'), content_type='text/plain; charset=utf-8')
+        if Profile.objects.filter(user__username=kwargs.get('user'), is_unlisted=True).exists():
             raise Http404
         return super().dispatch(request, *args, **kwargs)
 
@@ -31,65 +95,18 @@ class UserStreakPage(UserPage):
         profile = self.object
         context['streak_timezone'] = STREAK_TIMEZONE_NAME
         summary = context['streak']
-        today = summary['today']
-        try:
-            year = int(self.request.GET.get('year', today.year))
-        except ValueError:
-            year = today.year
-        year = max(1971, min(today.year, year))
-        runs = list(StreakRun.objects.filter(user=profile, start__lte=date(year, 12, 31),
-                                             end__gte=date(year, 1, 1)).values_list('start', 'end', 'length'))
-        lengths = {}
-        for start, end, length in runs:
-            day = max(start, date(year, 1, 1))
-            last = min(end, date(year, 12, 31))
-            while day <= last:
-                lengths[day] = length
-                day += timedelta(days=1)
-        grid_start = date(year, 1, 1) - timedelta(days=date(year, 1, 1).weekday())
-        weeks, month_labels = [], []
-        cursor = grid_start
-        while cursor <= date(year, 12, 31):
-            cells, label = [], ''
-            for offset in range(7):
-                day = cursor + timedelta(days=offset)
-                length = lengths.get(day, 0) if day.year == year else 0
-                if day.year == year and day.day == 1:
-                    # Numeric month labels stay narrow in every locale and
-                    # never overlap on the 13px heat columns.
-                    label = str(day.month)
-                cells.append({
-                    'date': day, 'blank': day.year != year, 'kept': length > 0,
-                    'length': length, 'tier': _tier(length) if length else '',
-                    'today': day == today, 'future': day > today,
-                })
-            weeks.append(cells)
-            month_labels.append(label)
-            cursor += timedelta(days=7)
-        months = []
-        for month in range(1, 13):
-            first = date(year, month, 1)
-            cell_cursor = first - timedelta(days=first.weekday())
-            month_cells = []
-            while len(month_cells) < 42:
-                day = cell_cursor + timedelta(days=len(month_cells))
-                length = lengths.get(day, 0) if day.month == month and day.year == year else 0
-                month_cells.append({
-                    'date': day, 'number': day.day, 'blank': day.month != month or day.year != year,
-                    'kept': length > 0, 'length': length, 'tier': _tier(length) if length else '',
-                    'today': day == today, 'future': day > today,
-                })
-            months.append({'label': date_format(first, 'F'), 'cells': month_cells})
-        selected = None
-        try:
-            selected = date.fromisoformat(self.request.GET.get('day', ''))
-        except ValueError:
-            pass
-        if selected and (selected.year != year or selected > today):
-            selected = None
+        today = self.calendar_today
+        year, selected = self.calendar_selection
+        calendar_runs = list(StreakRun.objects.filter(
+            user=profile, start__lte=date(year, 12, 31), end__gte=date(year, 1, 1),
+        ).order_by('start').values_list('start', 'end', 'length'))
+        first_day = self.first_streak_day
+        first_year = first_day.year if first_day else 1971
         calendar_month = selected.month if selected else (today.month if year == today.year else 1)
-        context.update(calendar_month=calendar_month, year=year, weeks=weeks, month_labels=month_labels, months=months,
-                       previous_year=year - 1 if year > 1971 else None,
+        context.update(calendar_month=calendar_month, year=year, calendar_today=today, calendar_runs=calendar_runs,
+                       calendar=SimpleLazyObject(lambda: build_calendar(year, today, calendar_runs)),
+                       month_names=[date_format(date(year, month, 1), 'F') for month in range(1, 13)],
+                       previous_year=year - 1 if year > first_year else None,
                        next_year=year + 1 if year < today.year else None,
                        pending=StreakEvent.objects.filter(progress__user=profile, pending=True,
                                                         available_at__lte=timezone.now()).exists())

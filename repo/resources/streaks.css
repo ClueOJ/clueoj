@@ -380,10 +380,14 @@
     border-radius: 3px;
     background: var(--streak-cell-empty);
     transition: transform 0.1s ease, background-color 0.15s ease;
+    cursor: default;
+}
+
+a.streak-heat-cell {
     cursor: pointer;
 }
 
-.streak-heat-cell:hover:not(.blank) {
+a.streak-heat-cell:hover {
     transform: scale(1.2);
     z-index: 2;
 }
@@ -485,11 +489,6 @@
 .streak-page a:focus-visible, .streak-page button:focus-visible, .streak-page select:focus-visible, .streak-help summary:focus-visible {
     outline: 2px solid var(--streak-focus);
     outline-offset: 2px;
-}
-
-.streak-day:not(.kept):not(.future):hover {
-    background-color: var(--streak-cell-empty);
-    text-decoration: underline;
 }
 
 .streak-contrib-link:hover .streak-contrib-prob {
