@@ -11,6 +11,9 @@ from threading import Barrier, Event
 from unittest.mock import Mock, patch
 
 import pytz
+from django.contrib.flatpages.models import FlatPage
+from django.contrib.redirects.models import Redirect
+from django.contrib.sites.models import Site
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import close_old_connections, connection, transaction
@@ -27,10 +30,13 @@ from judge.tasks.streaks import drain_streak_work
 from judge.utils.streaks import (prepare_streak_run, record_completion, process_event, public_summary,
                                 public_summary_map, leaderboard_annotations, score_decimal,
                                 streak_day, STREAK_TIMEZONE_NAME, publish_offline_streaks)
+from judge.views.streaks import _calendar_cache
 
 
 class AchievementMixin:
     def setUp(self):
+        _calendar_cache.clear()
+        self.addCleanup(_calendar_cache.clear)
         self.profile = self.users['normal'].profile
         self.profile.timezone = 'Asia/Ho_Chi_Minh'
         self.profile.save(update_fields=['timezone'])
@@ -607,6 +613,53 @@ class StreakTests(AchievementMixin, CommonDataMixin, TestCase):
             self.assertIn('no-store', response['Cache-Control'])
         build_calendar.assert_not_called()
 
+    def test_pre_cutover_calendar_skips_database_after_first_lookup(self):
+        first_day = streak_day(self.epoch.started_at)
+        url = reverse('user_streaks', args=[self.users['normal'].username])
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.get(url, {'year': first_day.year - 1})
+        self.assertEqual(response.status_code, 404)
+        sql = ' '.join(query['sql'] for query in queries)
+        self.assertIn('judge_streakepoch', sql)
+        self.assertNotIn('django_redirect', sql)
+        self.assertNotIn('django_flatpage', sql)
+        previous = first_day - timedelta(days=1)
+        with self.assertNumQueries(0):
+            response = self.client.get(url, {'year': previous.year, 'day': previous.isoformat()})
+        self.assertEqual(response.status_code, 404)
+        self.assertIn('no-store', response['Cache-Control'])
+        self.assertEqual(self.client.get(url, {'year': first_day.year, 'day': first_day.isoformat()}).status_code, 200)
+
+    def test_missing_calendar_epoch_is_not_cached(self):
+        url = reverse('user_streaks', args=[self.users['normal'].username])
+        query = {'year': streak_day(self.epoch.started_at).year - 1}
+        StreakEpoch.objects.all().delete()
+        self.assertEqual(self.client.get(url, query).status_code, 200)
+        self.epoch.save()
+        self.assertEqual(self.client.get(url, query).status_code, 404)
+
+    def test_other_missing_urls_keep_redirect_and_flatpage_fallbacks(self):
+        site = Site.objects.get_current()
+        page = FlatPage.objects.create(url='/streak-help/', title='Streak FAQ', content='Streak FAQ')
+        page.sites.add(site)
+        Redirect.objects.create(site=site, old_path='/old-streak-help/', new_path=page.url)
+        response = self.client.get('/old-streak-help/', follow=True)
+        self.assertEqual(response.redirect_chain, [(page.url, 301)])
+        self.assertContains(response, 'Streak FAQ')
+
+    def test_updating_badge_requires_a_due_confirmed_improvement(self):
+        url = reverse('user_streaks', args=[self.users['normal'].username])
+        self.finish(self.new(offline_hidden=True), 50)
+        self.assertFalse(self.client.get(url).context['pending'])
+        sub = self.finish(self.new(), 20)
+        event = StreakEvent.objects.filter(submission_id=sub.pk)
+        event.update(available_at=timezone.now() + timedelta(hours=1))
+        self.assertFalse(self.client.get(url).context['pending'])
+        event.update(available_at=timezone.now())
+        self.assertContains(self.client.get(url), 'status-updating')
+        self.assertEqual(drain_streak_work.run(), 1)
+        self.assertNotContains(self.client.get(url), 'status-updating')
+
     @override_settings(CACHES={'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
                                           'LOCATION': 'streak-calendar-fragment-test'}})
     def test_calendar_reuses_grid_and_only_links_earned_days(self):
@@ -972,6 +1025,8 @@ class OfflineStreakRevealTests(AchievementMixin, CommonDataMixin, TestCase):
         attempt = self.start_offline()
         sub = self.offline_submission(attempt, 40)
         opened = self.base + timedelta(days=2)
+        url = reverse('user_streaks', args=[self.users['normal'].username])
+        self.assertFalse(self.client.get(url).context['pending'])
         with patch('judge.tasks.streaks.process_event', wraps=process_event) as process:
             self.drain(opened)
         process.assert_not_called()
@@ -985,12 +1040,13 @@ class OfflineStreakRevealTests(AchievementMixin, CommonDataMixin, TestCase):
         self.assertEqual(event.day, streak_day(opened))
         self.assertEqual(StreakProgress.objects.get().best_points, 40)
         self.assertEqual(self.days(), [])
+        self.assertTrue(self.client.get(url).context['pending'])
         self.drain(opened)
         self.assertEqual(self.days(), [streak_day(opened)])
         self.assertTrue(public_summary(self.profile, now=opened)['kept_today'])
-        response = self.client.get(reverse('user_streaks', args=[self.users['normal'].username]),
-                                   {'year': event.day.year, 'day': event.day.isoformat()})
+        response = self.client.get(url, {'year': event.day.year, 'day': event.day.isoformat()})
         self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.context['pending'])
         self.assertEqual(response.context['contributions'][0]['submission'].pk, sub.pk)
 
     def test_no_longer_improving_at_reveal_does_not_earn(self):

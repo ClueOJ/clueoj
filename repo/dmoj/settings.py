@@ -394,9 +394,9 @@ MIDDLEWARE = (
     'judge.middleware.DMOJImpersonationMiddleware',
     'judge.middleware.ContestMiddleware',
     'judge.middleware.OrganizationSubdomainMiddleware',
-    'django.contrib.flatpages.middleware.FlatpageFallbackMiddleware',
+    'judge.middleware.FlatpageFallbackMiddleware',
     'judge.social_auth.SocialAuthExceptionMiddleware',
-    'django.contrib.redirects.middleware.RedirectFallbackMiddleware',
+    'judge.middleware.RedirectFallbackMiddleware',
 )
 
 IMPERSONATE_REQUIRE_SUPERUSER = True
