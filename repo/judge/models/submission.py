@@ -455,6 +455,10 @@ class Submission(models.Model):
         verbose_name_plural = _('submissions')
 
         indexes = [
+            # For problem and contest submission lists ordered by newest ID
+            models.Index(fields=['problem', '-id'], name='judge_sub_problem_id_desc_idx'),
+            models.Index(fields=['contest_object', '-id'], name='judge_sub_contest_id_desc_idx'),
+
             # Local-test eviction only asks whether a problem has a
             # submission newer than a cutoff. This avoids grouping/scanning
             # the submission table on every Celery sweep.
