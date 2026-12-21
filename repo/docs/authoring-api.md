@@ -14,11 +14,11 @@ lần dùng gần nhất và có thao tác **Revoke selected MCP tokens** để 
 Quyền mới và trạng thái thu hồi áp dụng khi API nhận yêu cầu tiếp theo.
 Chọn **Upload image** (`upload_image`) cho bot cần tải ảnh lên ClueOJ.
 
-**API request log** hiển thị tài khoản, token, thao tác, mã bài, UUID invocation,
-mã HTTP và thời gian xử lý. Mỗi yêu cầu ghi và mỗi lỗi của token xác định được
-có một dòng riêng. Các lượt đọc thành công cùng bài và invocation được gộp
-theo token và giờ UTC, với số lượt gọi và thời gian trung bình. Nhật ký chỉ
-lưu metadata.
+**API request log** hiển thị tài khoản, token, thao tác, mã bài, ID invocation
+hoặc submission, mã HTTP và thời gian xử lý. Mỗi yêu cầu ghi và mỗi lỗi của
+token xác định được có một dòng riêng. Các lượt đọc thành công cùng tài nguyên
+được gộp theo token và giờ UTC, với số lượt gọi và thời gian trung bình. Nhật ký
+chỉ lưu metadata.
 
 Token ký từ bản thử trước cần được cấp lại để đăng ký với mục **MCP**.
 
@@ -64,6 +64,8 @@ python -m venv .venv-authoring
 | `run_invocation` | `POST problems/{code}/invocations` | JSON có `source_ids` và UUID `request_key`. Gửi lại cùng khóa cho cùng lượt chạy để nhận lại ID cũ. Lượt chạy chủ động mới dùng UUID mới. |
 | `get_invocation_report` | `GET problems/{code}/invocations/{id}` | Trạng thái, đối chiếu kỳ vọng toàn bài và từng nhóm, lỗi biên dịch hoặc dispatch. Dùng `offset` và `limit` (tối đa 200) để lấy thêm dòng chi tiết. |
 | `unlock_tests` | `POST problems/{code}/tests/unlock` | Mở khóa để Apply bộ test thay thế. Có thể hủy submission đang chấm trên bộ test đó. |
+| `submit_solution` | `POST problems/{code}/submissions` | Multipart có file `source` và UUID `request_key` tùy chọn. Cần quyền `submit_solution`. HTTP 202 trả trạng thái hiện tại và `submission_id`. |
+| `get_submission_result` | `GET problems/{code}/submissions/{submission_id}` | Trạng thái, verdict, điểm, thời gian, bộ nhớ và thông báo của judge. Cần quyền `read_submission`. |
 
 Để chọn Nhóm bài và Dạng đề, lấy ID từ `groups` và `types` trong kết quả
 `list_problem_taxonomy`. Gửi một `group_id` và danh sách `type_ids` khi tạo
@@ -137,3 +139,33 @@ Poll báo cáo tới khi `finished` là `true`. Đọc `dispatch_error` nếu l�
 chưa tiến triển. Thay layout nhóm có thể làm kỳ vọng theo nhóm của source cũ
 hết hiệu lực. Có thể cập nhật kỳ vọng đó trong giao diện Invocations. Bản đầu
 nhận bộ test tĩnh đã tạo sẵn và dùng checker/grader hiện có của bài.
+
+## Nộp bài luyện tập
+
+Bật **Submit solution** (`submit_solution`) và **Read submission result** (`read_submission`)
+trong **Allowed actions** của token. Lượt nộp đứng tên tài khoản sở hữu token và xuất hiện như
+lượt luyện tập thông thường trên OJ. Tool đọc kết quả của các lượt MCP do cùng tài khoản nộp.
+
+Gọi `submit_solution` với mã bài và đường dẫn tới file UTF-8, tối đa 64 KiB, trên máy chạy
+MCP.
+
+```json
+{
+  "code": "mcp_cong_hai_so",
+  "source_path": "/duong/dan/solution.cpp",
+  "request_key": "b7fba948-fbed-4d0d-9a7d-e12580ccb566",
+  "wait_seconds": 20
+}
+```
+
+File `.cpp` dùng C++20 (`CPP20`), file `.py` dùng PyPy3 (`PYPY3`). Bot có thể nộp bài công
+khai, bài nháp và bài mirror có `is_organization_private=false` nếu bài cho phép ngôn ngữ đó.
+Với bài VJudge, cần có ánh xạ cho đúng runtime. Lượt nộp luyện tập tuân theo trạng thái bộ
+test, phiên thi offline và bài thuộc contest mà tài khoản đang tham gia.
+
+Mặc định, tool chờ kết quả tối đa 20 giây. Dùng `wait_seconds=0` để chỉ lấy ID ngay, hoặc đặt
+tối đa 60 giây. Kết quả có `submission_id`, `url`, `language`, `status`, `done`, `result`,
+`points`, `case_points`, `case_total`, `time` theo giây, `memory` theo KiB và `error` nếu
+judge cung cấp. Khi `done=false` hoặc có `poll_error`, gọi `get_submission_result` với `code`
+và `submission_id` để đọc lại. Nếu cần thử lại thao tác nộp sau lỗi kết nối, dùng lại cùng
+UUID `request_key` và cùng nội dung file với token đã gửi.

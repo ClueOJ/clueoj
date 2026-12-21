@@ -17,10 +17,13 @@ from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_exempt
 
-from judge.models import MCPAction, Problem, ProblemDataManifest, ProblemGroup, ProblemInvocation, ProblemType
+from judge.models import (MCPAction, Problem, ProblemDataManifest, ProblemGroup, ProblemInvocation, ProblemType,
+                          Submission)
 from judge.utils.authoring import (AuthoringConflict, apply_test_data, check_authoring_problem,
                                    check_authoring_problem_metadata, check_fields, configure_sources,
                                    create_problem_draft, update_problem_draft, update_test_checker)
+from judge.utils.authoring_submission import (SUBMISSION_MAX_BYTES, SubmissionJudgeUnavailable, SubmissionQueueFull,
+                                              create_practice_submission, read_solution_file)
 from judge.utils.invocation_report import build_report
 from judge.utils.invocations import create_invocation, full_layout
 from judge.utils.mcp import find_token, record_request
@@ -45,7 +48,7 @@ def call_authoring_view(view, method, request, user, *args, **kwargs):
     try:
         return view(request, user, *args, **kwargs)
     except Http404:
-        return error(404, 'not_found', 'The requested problem or invocation was not found.')
+        return error(404, 'not_found', 'The requested problem, invocation or submission was not found.')
     except RequestDataTooBig:
         return error(413, 'request_too_large', 'The request exceeds ClueOJ’s upload limits.')
     except (ValueError, RecursionError, MultiPartParserError):
@@ -86,6 +89,7 @@ def authoring_endpoint(method, action):
                 elif action not in token.scopes:
                     response = error(403, 'scope_required', 'This authoring token does not allow that action.')
                 else:
+                    request.mcp_token = token
                     response = call_authoring_view(view, method, request, user, *args, **kwargs)
                 status = response.status_code
                 return response
@@ -95,6 +99,7 @@ def authoring_endpoint(method, action):
                         token, action=action,
                         problem_code=getattr(request, 'mcp_problem_code', kwargs.get('code')),
                         invocation_id=getattr(request, 'mcp_invocation_id', kwargs.get('invocation_id')),
+                        submission_id=getattr(request, 'mcp_submission_id', None),
                         status=status, duration_ms=round((monotonic() - start) * 1000), authenticated=authenticated,
                     )
                 except DatabaseError:
@@ -272,3 +277,43 @@ def invocation_report(request, user, code, invocation_id):
     rows = report.pop('rows')
     return JsonResponse({'invocation_id': invocation.pk, **report, 'rows': rows[offset:offset + limit],
                          'row_count': len(rows), 'offset': offset})
+
+
+def describe_submission(submission, code):
+    return {'submission_id': submission.pk, 'code': code, 'language': submission.language.key,
+            'url': submission.get_absolute_url(), 'status': submission.status, 'done': submission.is_graded,
+            'result': submission.result, 'points': submission.points, 'case_points': submission.case_points,
+            'case_total': submission.case_total, 'time': submission.time, 'memory': submission.memory,
+            'error': submission.error}
+
+
+@authoring_endpoint('POST', MCPAction.SUBMIT_SOLUTION)
+def submit_solution(request, user, code):
+    if (request.content_type != 'multipart/form-data' or set(request.FILES) != {'source'} or
+            set(request.POST) - {'request_key'} or len(request.FILES.getlist('source')) != 1 or
+            len(request.POST.getlist('request_key')) > 1):
+        raise ValidationError('Send one source file and an optional request_key UUID.')
+    upload = request.FILES['source']
+    if upload.size > SUBMISSION_MAX_BYTES:
+        return error(413, 'request_too_large', 'The source file exceeds 64 KiB.')
+    key, source = read_solution_file(upload)
+    request_key = forms.UUIDField().clean(request.POST['request_key']) if 'request_key' in request.POST else None
+    try:
+        submission = create_practice_submission(request.mcp_token, code, key, source, request_key)
+    except SubmissionQueueFull:
+        return error(429, 'queue_full', 'Too many submissions are waiting to be judged.')
+    except SubmissionJudgeUnavailable as exc:
+        return error(503, 'judge_unavailable', str(exc))
+    request.mcp_submission_id = submission.pk
+    submission.refresh_from_db()
+    return JsonResponse(describe_submission(submission, code), status=202)
+
+
+@authoring_endpoint('GET', MCPAction.READ_SUBMISSION)
+def submission_result(request, user, code, submission_id):
+    submission = get_object_or_404(
+        Submission.objects.select_related('language'), pk=submission_id, user__user=user,
+        problem__code=code, problem__is_organization_private=False, mcp_submission__isnull=False,
+    )
+    request.mcp_submission_id = submission.pk
+    return JsonResponse(describe_submission(submission, code))

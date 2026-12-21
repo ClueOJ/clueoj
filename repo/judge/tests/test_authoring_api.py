@@ -16,10 +16,10 @@ from django.urls import reverse
 from django.utils import timezone
 from PIL import Image
 
-from judge.models import (Language, MCPAction, MCPRequestLog, MCPToken, Problem, ProblemData, ProblemInvocation,
-                          Submission, problem_data_storage)
+from judge.models import (ExternalJudgeConfig, ExternalProblem, Language, MCPAction, MCPRequestLog, MCPToken,
+                          Problem, ProblemData, ProblemInvocation, Submission, problem_data_storage)
 from judge.models.tests.util import (create_organization, create_problem, create_problem_group, create_problem_type,
-                                    create_user)
+                                     create_user)
 from judge.utils.mcp import issue_token, secret_digest
 
 
@@ -80,6 +80,125 @@ class AuthoringAPITests(TestCase):
         with patch('judge.utils.test_data_lock.abort_test_submissions'):
             return self.client.post(reverse('authoring_apply_tests', args=[self.code]),
                                     {'test_archive': archive, 'groups': json.dumps(groups), **extra})
+
+    def upload_solution(self, filename, content=b'int main() {}\n', **fields):
+        return self.client.post(reverse('authoring_submit_solution', args=[self.code]),
+                                {'source': SimpleUploadedFile(filename, content), **fields})
+
+    def test_submit_cpp_and_python_and_read_result(self):
+        problem = self.create()
+        cpp = Language.objects.create(key='CPP20', name='C++20', ace='c_cpp')
+        pypy = Language.objects.create(key='PYPY3', name='PyPy3', ace='python')
+        problem.allowed_languages.add(cpp, pypy)
+        self.assertEqual(self.upload_tests().status_code, 200)
+        for filename, source, language, public in (
+                ('solve.CPP', 'int main() {}\n', cpp, True), ('solve.py', 'print(42)\n', pypy, False)):
+            Problem.objects.filter(pk=problem.pk).update(is_public=public)
+            with patch.object(Submission, 'judge', autospec=True) as judge, self.captureOnCommitCallbacks(execute=True):
+                response = self.upload_solution(filename, source.encode())
+                self.assertEqual(response.status_code, 202, response.content)
+            data = response.json()
+            self.assertEqual((data['language'], data['status'], data['done']), (language.key, 'QU', False))
+            submission = Submission.objects.get(pk=data['submission_id'])
+            self.assertEqual(submission.source.source, source)
+            self.assertEqual(submission.user.user, self.actor)
+            self.assertIsNone(submission.contest_object_id)
+            judge.assert_called_once_with(submission, force_judge=True)
+
+            Submission.objects.filter(pk=submission.pk).update(status='D', result='AC', points=10, time=0.03,
+                                                               memory=2048, case_points=10, case_total=10)
+            url = reverse('authoring_submission_result', args=[self.code, submission.pk])
+            for _ in range(2):
+                result = self.client.get(url)
+                self.assertEqual(result.status_code, 200, result.content)
+                self.assertEqual(result.json(), {**data, 'status': 'D', 'done': True, 'result': 'AC',
+                                                 'points': 10, 'time': 0.03, 'memory': 2048,
+                                                 'case_points': 10, 'case_total': 10})
+            upload_log = MCPRequestLog.objects.get(action=MCPAction.SUBMIT_SOLUTION, submission_id=submission.pk)
+            self.assertEqual(upload_log.status_code, 202)
+            row = MCPRequestLog.objects.get(action=MCPAction.READ_SUBMISSION, submission_id=submission.pk)
+            self.assertEqual(row.request_count, 2)
+
+    def test_submission_idempotency_and_scope(self):
+        problem = self.create()
+        cpp = Language.objects.create(key='CPP20', name='C++20', ace='c_cpp')
+        problem.allowed_languages.add(cpp)
+        self.assertEqual(self.upload_tests().status_code, 200)
+        request_key = str(uuid.uuid4())
+        self.token.scopes = [MCPAction.SUBMIT_SOLUTION]
+        self.token.save(update_fields=['scopes'])
+        with patch.object(Submission, 'judge') as judge, self.captureOnCommitCallbacks(execute=True):
+            first = self.upload_solution('solve.cpp', request_key=request_key)
+            self.assertEqual(first.status_code, 202, first.content)
+            retry = self.upload_solution('solve.cpp', request_key=request_key)
+            self.assertEqual(retry.json(), first.json())
+            change = self.upload_solution('solve.cpp', b'int main() {return 1;}\n', request_key=request_key)
+            self.assertEqual(change.status_code, 409, change.content)
+        judge.assert_called_once()
+        submission_id = first.json()['submission_id']
+        url = reverse('authoring_submission_result', args=[self.code, submission_id])
+        self.assertEqual(self.client.get(url).status_code, 403)
+
+        self.token.scopes = [MCPAction.READ_SUBMISSION]
+        self.token.save(update_fields=['scopes'])
+        self.assertEqual(self.upload_solution('solve.cpp').status_code, 403)
+        other_admin = create_user(username='other_submitter', is_superuser=True)
+        secret = issue_token(MCPToken(name='Other account', owner=other_admin, scopes=self.token.scopes))
+        self.assertEqual(self.client.get(url, HTTP_X_CLUEOJ_AUTHORING_TOKEN=secret).status_code, 404)
+        web_submission = Submission.objects.create(user=self.actor.profile, problem=problem, language=cpp)
+        web_url = reverse('authoring_submission_result', args=[self.code, web_submission.pk])
+        self.assertEqual(self.client.get(web_url).status_code, 404)
+        self.assertEqual(self.client.get(url).status_code, 200)
+        Problem.objects.filter(pk=problem.pk).update(is_organization_private=True)
+        self.assertEqual(self.client.get(url).status_code, 404)
+        self.token.revoked_at = timezone.now()
+        self.token.save(update_fields=['revoked_at'])
+        self.assertEqual(self.client.get(url).status_code, 401)
+
+    def test_submit_to_mirror_and_external_problem(self):
+        mirror = self.create()
+        root = create_problem('mcp_submission_root')
+        cpp = Language.objects.create(key='CPP20', name='C++20', ace='c_cpp')
+        mirror.allowed_languages.add(cpp)
+        Problem.objects.filter(pk__in=(mirror.pk, root.pk)).update(is_locked=True)
+        Problem.objects.filter(pk=mirror.pk).update(mirror_of=root)
+        with patch.object(Submission, 'judge') as judge, self.captureOnCommitCallbacks(execute=True):
+            response = self.upload_solution('solve.cpp')
+            self.assertEqual(response.status_code, 202, response.content)
+        submission = Submission.objects.get(pk=response.json()['submission_id'])
+        self.assertEqual(submission.problem_id, mirror.id)
+        judge.assert_called_once()
+
+        Problem.objects.filter(pk=mirror.pk).update(mirror_of=None)
+        config = ExternalJudgeConfig.objects.create(name='Local fixture', base_url='https://example.invalid')
+        ExternalProblem.objects.create(problem=mirror, config=config, oj='test', external_problem_id='1',
+                                       language_mappings=[{'clueoj_key': 'CPP20', 'vjudge_id': 'gnu20'}])
+        with self.captureOnCommitCallbacks() as admission:
+            response = self.upload_solution('solve.cpp')
+        self.assertEqual(response.status_code, 202, response.content)
+        with patch('judge.external_judge.schedule_external_submission') as schedule, \
+                self.captureOnCommitCallbacks(execute=True):
+            for callback in admission:
+                callback()
+        self.assertEqual(schedule.call_args.args[0].language.key, 'CPP20')
+
+    def test_submission_rejects_bad_uploads_and_private_or_unready_problems(self):
+        problem = self.create()
+        cpp = Language.objects.create(key='CPP20', name='C++20', ace='c_cpp')
+        no_language = self.upload_solution('solve.cpp')
+        self.assertEqual(no_language.status_code, 400, no_language.content)
+        problem.allowed_languages.add(cpp)
+        for filename, content, status in (('solve.js', b'0', 400), ('solve.cpp', b'\xff', 400),
+                                          ('solve.cpp', b' \n', 400), ('solve.cpp', b'a' * 65537, 413)):
+            response = self.upload_solution(filename, content)
+            self.assertEqual(response.status_code, status, response.content)
+        Problem.objects.filter(pk=problem.pk).update(is_organization_private=True)
+        denied = self.upload_solution('solve.cpp')
+        self.assertEqual(denied.status_code, 404, denied.content)
+        Problem.objects.filter(pk=problem.pk).update(is_organization_private=False, is_locked=False)
+        locked = self.upload_solution('solve.cpp')
+        self.assertEqual(locked.status_code, 409, locked.content)
+        self.assertFalse(Submission.objects.filter(problem=problem).exists())
 
     def test_scoped_token_ignores_session_and_rechecks_permissions(self):
         url = reverse('authoring_create_draft')

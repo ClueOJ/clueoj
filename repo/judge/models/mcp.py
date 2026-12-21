@@ -17,6 +17,8 @@ class MCPAction(models.TextChoices):
     ADD_SOURCES = 'add_sources', _('Upload invocation sources')
     RUN_INVOCATION = 'run_invocation', _('Run invocation')
     READ_REPORT = 'read_report', _('Read invocation report')
+    SUBMIT_SOLUTION = 'submit_solution', _('Submit solution')
+    READ_SUBMISSION = 'read_submission', _('Read submission result')
 
 
 def authoring_token_ttl():
@@ -49,12 +51,22 @@ class MCPToken(models.Model):
         return self.revoked_at is None and self.expires_at > now
 
 
+class MCPSubmission(models.Model):
+    submission = models.OneToOneField('judge.Submission', on_delete=models.CASCADE, related_name='mcp_submission')
+    token = models.ForeignKey(MCPToken, on_delete=models.PROTECT)
+    request_key = models.UUIDField(null=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=('token', 'request_key'), name='mcp_submission_request_key')]
+
+
 class MCPRequestLog(models.Model):
     token = models.ForeignKey(MCPToken, verbose_name=_('token'), on_delete=models.PROTECT)
     actor_name = models.CharField(_('account'), max_length=150, blank=True)
     action = models.CharField(_('action'), max_length=20, choices=MCPAction.choices)
     problem_code = models.CharField(_('problem code'), max_length=32, blank=True)
     invocation_id = models.UUIDField(_('invocation ID'), null=True, blank=True)
+    submission_id = models.PositiveBigIntegerField(_('submission ID'), null=True, blank=True)
     status_code = models.PositiveSmallIntegerField(_('HTTP status'))
     first_called_at = models.DateTimeField(_('first request'))
     last_called_at = models.DateTimeField(_('last request'), db_index=True)

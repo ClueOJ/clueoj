@@ -35,7 +35,8 @@ def safe_problem_code(value):
     return value if isinstance(value, str) and PROBLEM_CODE.fullmatch(value) else ''
 
 
-def record_request(token, *, action, problem_code, invocation_id, status, duration_ms, authenticated):
+def record_request(token, *, action, problem_code, invocation_id, status, duration_ms, authenticated,
+                   submission_id=None):
     now = timezone.now()
     if authenticated:
         MCPToken.objects.filter(pk=token.pk).filter(
@@ -49,17 +50,20 @@ def record_request(token, *, action, problem_code, invocation_id, status, durati
         'action': action,
         'problem_code': safe_problem_code(problem_code),
         'invocation_id': invocation_id,
+        'submission_id': submission_id,
         'status_code': status,
         'first_called_at': now,
         'last_called_at': now,
         'total_duration_ms': duration_ms,
     }
-    if action not in (MCPAction.READ_DRAFT, MCPAction.READ_REPORT, MCPAction.READ_TAXONOMY) or status != 200:
+    if action not in (MCPAction.READ_DRAFT, MCPAction.READ_REPORT, MCPAction.READ_TAXONOMY,
+                      MCPAction.READ_SUBMISSION) or status != 200:
         MCPRequestLog.objects.create(**data)
         return
 
     hour = now.replace(minute=0, second=0, microsecond=0)
-    key = secret_digest(f'{token.pk}:{actor}:{action}:{data["problem_code"]}:{invocation_id}:{hour.isoformat()}')
+    identity = submission_id if action == MCPAction.READ_SUBMISSION else invocation_id
+    key = secret_digest(f'{token.pk}:{actor}:{action}:{data["problem_code"]}:{identity}:{hour.isoformat()}')
     row, created = MCPRequestLog.objects.get_or_create(rollup_key=key, defaults=data)
     if not created:
         MCPRequestLog.objects.filter(pk=row.pk).update(

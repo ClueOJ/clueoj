@@ -5,14 +5,15 @@ import os
 import re
 from contextlib import ExitStack
 from pathlib import Path
-from typing import Any, Literal
+from time import monotonic, sleep
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 import httpx2
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
-from pydantic import BaseModel, ConfigDict, StrictBool
+from pydantic import BaseModel, ConfigDict, Field, PositiveInt, StrictBool
 
 mcp = MCPServer('ClueOJ Authoring')
 read_only = ToolAnnotations(read_only_hint=True)
@@ -47,14 +48,14 @@ def problem_path(code):
     return f'problems/{code}'
 
 
-def call_api(method, path, **kwargs):
+def call_api(method, path, *, timeout=120, **kwargs):
     base_url = os.environ.get('CLUEOJ_AUTHORING_URL', '').rstrip('/')
     token = os.environ.get('CLUEOJ_AUTHORING_TOKEN', '')
     if not base_url or not token:
         raise ToolError('Set CLUEOJ_AUTHORING_URL and CLUEOJ_AUTHORING_TOKEN in the MCP server environment.')
     try:
         with httpx2.Client(base_url=f'{base_url}/api/authoring/v1/', follow_redirects=False,
-                           headers={'X-ClueOJ-Authoring-Token': token}, timeout=120) as client:
+                           headers={'X-ClueOJ-Authoring-Token': token}, timeout=timeout) as client:
             response = client.request(method, path, **kwargs)
     except httpx2.RequestError as exc:
         raise ToolError(f'ClueOJ request failed ({type(exc).__name__}).') from None
@@ -205,6 +206,42 @@ def get_invocation_report(code: str, invocation_id: UUID, offset: int = 0, limit
     """Read invocation progress, results and mismatches. Set limit to 1–200 to include detailed rows."""
     return call_api('GET', f'{problem_path(code)}/invocations/{invocation_id}',
                     params={'offset': offset, 'limit': limit})
+
+
+@mcp.tool(structured_output=True)
+def submit_solution(code: str, source_path: str, request_key: UUID | None = None,
+                    wait_seconds: Annotated[int, Field(ge=0, le=60)] = 20) -> dict[str, Any]:
+    """Submit a local .cpp (C++20) or .py (PyPy3) file for practice.
+
+    Return the verdict if judging finishes during the wait. Use get_submission_result when done is false.
+    The token needs read_submission to wait for results. Set wait_seconds=0 for only a submission receipt.
+    Reuse the same request_key and file when retrying a request that may have reached ClueOJ.
+    """
+    path = problem_path(code) + '/submissions'
+    with ExitStack() as stack:
+        file = open_upload(stack, source_path, 'source_path')
+        data = {'request_key': str(request_key)} if request_key is not None else None
+        result = call_api('POST', path, files={'source': file}, data=data)
+
+    deadline = monotonic() + wait_seconds
+    while not result['done']:
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            break
+        try:
+            result = call_api('GET', f'{path}/{result["submission_id"]}', timeout=min(remaining, 5))
+        except ToolError as exc:
+            # The upload succeeded. Preserve the ID so a failed poll never looks like a failed submit.
+            return {**result, 'poll_error': str(exc)}
+        if not result['done']:
+            sleep(min(1, max(0, deadline - monotonic())))
+    return result
+
+
+@mcp.tool(annotations=read_only, structured_output=True)
+def get_submission_result(code: str, submission_id: PositiveInt) -> dict[str, Any]:
+    """Read the current verdict, score, runtime and memory for an MCP submission by the token owner."""
+    return call_api('GET', f'{problem_path(code)}/submissions/{submission_id}')
 
 
 if __name__ == '__main__':

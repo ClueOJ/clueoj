@@ -12,7 +12,7 @@ from judge.models.judging_usage import JudgingUsageDaily
 from judge.models.interface import BlogPost, BlogVote, MiscConfig, NavigationBar, PinnedProblem, SiteContentSettings, \
     validate_regex
 from judge.models.invocation import ProblemInvocation, ProblemInvocationItem, ProblemInvocationSource
-from judge.models.mcp import MCPAction, MCPRequestLog, MCPToken
+from judge.models.mcp import MCPAction, MCPRequestLog, MCPSubmission, MCPToken
 from judge.models.notification import Notification, NotificationDispatch
 from judge.models.problem import LanguageLimit, License, Problem, ProblemClarification, ProblemGroup, \
     ProblemTranslation, ProblemType, Solution, SubmissionSourceAccess, TranslatedProblemQuerySet
