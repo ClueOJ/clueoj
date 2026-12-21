@@ -891,6 +891,9 @@ class ProblemListOrganization(PrivateOrganizationMixin, ProblemList):
     context_object_name = 'problems'
     template_name = 'organization/problem-list.html'
     permission_bypass = ['judge.see_organization_problem', 'judge.edit_all_problem']
+    # Author, curator, and tester joins can return more than one row per problem.
+    distinct_problem_filter = True
+
     def get_hot_problems(self):
         return None
 

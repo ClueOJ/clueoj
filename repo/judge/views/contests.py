@@ -14,8 +14,10 @@ from django.contrib.auth.mixins import LoginRequiredMixin, PermissionRequiredMix
 from django.core.cache import cache
 from django.core.exceptions import ImproperlyConfigured, ObjectDoesNotExist, PermissionDenied, ValidationError
 from django.db import IntegrityError
-from django.db.models import BooleanField, Case, Count, F, FloatField, IntegerField, Max, Min, Q, Sum, Value, When
+from django.db.models import BooleanField, Case, Count, F, FloatField, IntegerField, Max, Min, OuterRef, Q, Subquery, \
+    Sum, Value, When
 from django.db.models.expressions import CombinedExpression
+from django.db.models.functions import Coalesce
 from django.db.models.query import Prefetch
 from django.http import Http404, HttpResponse, HttpResponseForbidden, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, redirect, render
@@ -41,7 +43,8 @@ from judge.contest_format import ICPCContestFormat
 from judge.forms import ContestAnnouncementForm, ContestCloneForm, ContestDownloadDataForm, ContestForm, \
     ProposeContestProblemFormSet
 from judge.models import Contest, ContestAnnouncement, ContestJudgingPriority, ContestMoss, ContestParticipation, \
-    ContestProblem, ContestPublicRankingLink, ContestTag, Organization, Problem, ProblemClarification, Profile, Submission
+    ContestProblem, ContestPublicRankingLink, ContestSubmission, ContestTag, Organization, Problem, \
+    ProblemClarification, Profile, Submission
 from judge.tasks import on_new_contest, prepare_contest_data, run_moss
 from judge.tasks.contest import contest_ranking_revision, schedule_contest_rescore
 from judge.utils.celery import redirect_to_task_status, task_status_by_id, task_status_url_by_id
@@ -882,11 +885,17 @@ def base_contest_ranking_list(contest, problems, queryset, frozen=False):
     return users, total_ac
 
 
+def _ranking_submission_count():
+    counts = ContestSubmission.objects.filter(participation_id=OuterRef('pk')).order_by() \
+        .values('participation_id').annotate(total=Count('*')).values('total')
+    return Coalesce(Subquery(counts, output_field=IntegerField()), Value(0))
+
+
 def base_contest_ranking_queryset(contest):
     return contest.users.filter(virtual__gt=ContestParticipation.SPECTATE) \
         .prefetch_related(Prefetch('user__organizations',
                                    queryset=Organization.objects.filter(is_unlisted=False))) \
-        .annotate(submission_count=Count('submission')) \
+        .annotate(submission_count=_ranking_submission_count()) \
         .order_by('is_disqualified', '-score', 'cumtime', 'tiebreaker', '-submission_count')
 
 
@@ -894,7 +903,7 @@ def base_contest_frozen_ranking_queryset(contest):
     return contest.users.filter(virtual__gt=ContestParticipation.SPECTATE) \
         .prefetch_related(Prefetch('user__organizations',
                                    queryset=Organization.objects.filter(is_unlisted=False))) \
-        .annotate(submission_count=Count('submission')) \
+        .annotate(submission_count=_ranking_submission_count()) \
         .order_by('is_disqualified', '-frozen_score', 'frozen_cumtime', 'frozen_tiebreaker', '-submission_count')
 
 

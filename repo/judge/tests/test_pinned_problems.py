@@ -5,7 +5,7 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 from lxml import html
 
-from judge.models import Language, PinnedProblem, Problem, SiteContentSettings, Submission
+from judge.models import Language, PinnedProblem, Problem, ProblemType, SiteContentSettings, Submission
 from judge.models.tests.util import create_organization, create_problem, create_user
 
 
@@ -139,6 +139,19 @@ class PinnedProblemTests(TestCase):
 
         response = self.client.get(self.list_url, {'search': self.problems[0].code})
         self.assertEqual(self.problem_codes(response), [self.problems[0].code])
+
+    def test_type_filter_counts_a_pinned_problem_once(self):
+        first_type = ProblemType.objects.create(name='pin_type_first', full_name='First type')
+        second_type = ProblemType.objects.create(name='pin_type_second', full_name='Second type')
+        unpinned, pinned, unmatched = self.problems[:3]
+        unpinned.types.add(first_type)
+        pinned.types.add(first_type, second_type)
+        self.pin(unmatched, pinned)
+
+        response = self.client.get(self.list_url, {'type': [first_type.pk, second_type.pk]})
+
+        self.assertEqual(self.problem_codes(response), [pinned.code, unpinned.code])
+        self.assertEqual(response.context_data['paginator'].count, 2)
 
     @override_settings(ENABLE_FTS=True)
     def test_full_text_search_keeps_matching_pins_first(self):
