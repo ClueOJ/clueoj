@@ -7,12 +7,14 @@ class AddSubmissionListIndexes(migrations.SeparateDatabaseAndState):
         sql=(
             'ALTER TABLE `judge_submission` '
             'ADD INDEX IF NOT EXISTS `judge_sub_problem_id_desc_idx` (`problem_id`, `id` DESC), '
-            'ADD INDEX IF NOT EXISTS `judge_sub_contest_id_desc_idx` (`contest_object_id`, `id` DESC)'
+            'ADD INDEX IF NOT EXISTS `judge_sub_contest_id_desc_idx` (`contest_object_id`, `id` DESC), '
+            'ALGORITHM=INPLACE, LOCK=NONE'
         ),
         reverse_sql=(
             'ALTER TABLE `judge_submission` '
             'DROP INDEX IF EXISTS `judge_sub_problem_id_desc_idx`, '
-            'DROP INDEX IF EXISTS `judge_sub_contest_id_desc_idx`'
+            'DROP INDEX IF EXISTS `judge_sub_contest_id_desc_idx`, '
+            'ALGORITHM=INPLACE, LOCK=NONE'
         ),
         hints={'model_name': 'submission'},
     )
