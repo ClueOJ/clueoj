@@ -7,10 +7,10 @@ from decimal import Decimal, InvalidOperation
 import pytz
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Exists, Max, OuterRef, Q
+from django.db.models import Case, Exists, Max, OuterRef, Q, Value, When
 from django.utils import timezone
 
-from judge.models import (Problem, Profile, Submission, StreakSummary, StreakContribution,
+from judge.models import (Problem, Submission, StreakSummary, StreakContribution,
                           StreakDay, StreakRun, StreakEpoch, StreakEvent, StreakProgress)
 
 
@@ -108,7 +108,7 @@ def _update_progress(progress, snapshot, *, apply=True):
         subtasks = {str(n): points for n, points in best.items()}
     else:
         after = max(before, score_decimal(snapshot['result']))
-    if apply:
+    if apply and (after != before or subtasks != progress.subtasks):
         progress.best_points, progress.subtasks = after, subtasks
         progress.save(update_fields=['best_points', 'subtasks'])
     return before, after
@@ -192,8 +192,32 @@ def _contest_published(contest):
                            not contest.offline_mode and not contest.has_hidden_subtasks)
 
 
+def _published_contests(now):
+    from judge.models import Contest
+    return Contest.objects.filter(end_time__lte=now, offline_mode=False, has_hidden_subtasks=False)
+
+
+def ready_streak_events(now):
+    from judge.models import ExamOfflineAttempt
+    revealed_attempt = ExamOfflineAttempt.objects.filter(pk=OuterRef('offline_attempt_id'), revealed_at__isnull=False)
+    published_contest = _published_contests(now).filter(pk=OuterRef('contest_id'))
+    visible_submission = Submission.visible.filter(pk=OuterRef('submission_id'))
+    offline_ready = Q(offline_attempt_id__isnull=True) | Q(offline_attempt_id=0) | Q(Exists(revealed_attempt))
+    contest_ready = Q(contest_id__isnull=True) | Q(contest_id=0) | Q(Exists(published_contest))
+    # Legacy events can carry a hidden flag without a linked offline attempt.
+    submission_ready = Case(
+        When(offline_attempt_id__isnull=True, snapshot__offline_hidden=True, then=Exists(visible_submission)),
+        default=Value(True),
+    )
+    # Already-applied events must survive later changes to publication policy.
+    return StreakEvent.objects.filter(pending=True, available_at__lte=now).filter(
+        Q(retry_at__isnull=True) | Q(retry_at__lte=now),
+        Q(applied=True) | (offline_ready & contest_ready & Q(submission_ready)),
+    )
+
+
 def _event_published(event, offline_attempt=None):
-    from judge.models import Contest, ExamOfflineAttempt
+    from judge.models import ExamOfflineAttempt
     if event.snapshot.get('offline_hidden') and event.offline_attempt_id is None:
         if not Submission.visible.filter(pk=event.submission_id).exists():
             return False
@@ -202,11 +226,7 @@ def _event_published(event, offline_attempt=None):
             offline_attempt = ExamOfflineAttempt.objects.filter(pk=event.offline_attempt_id).first()
         if offline_attempt is None or not offline_attempt.revealed_at:
             return False
-    if event.contest_id:
-        contest = Contest.objects.filter(pk=event.contest_id).first()
-        if contest is None or contest.end_time > timezone.now() or contest.offline_mode or contest.has_hidden_subtasks:
-            return False
-    return True
+    return not event.contest_id or _published_contests(timezone.now()).filter(pk=event.contest_id).exists()
 
 
 def publish_offline_streaks(attempt):
@@ -255,19 +275,20 @@ def publish_offline_streaks(attempt):
 def _add_day(user_id, day, summary):
     """Only add/extend/merge runs; earned days can never be removed."""
     _, created = StreakDay.objects.get_or_create(user_id=user_id, day=day)
-    if created:
-        left = StreakRun.objects.filter(user_id=user_id, end=day - timedelta(days=1)).first()
-        right = StreakRun.objects.filter(user_id=user_id, start=day + timedelta(days=1)).first()
-        start, end = left.start if left else day, right.end if right else day
-        if left:
-            left.delete()
-        if right:
-            right.delete()
-        length = (end - start).days + 1
-        StreakRun.objects.create(user_id=user_id, start=start, end=end, length=length)
-        summary.longest = max(summary.longest, length)
-        if summary.last_day is None or end >= summary.last_day:
-            summary.last_day, summary.current_length = end, length
+    if not created:
+        return
+    left = StreakRun.objects.filter(user_id=user_id, end=day - timedelta(days=1)).first()
+    right = StreakRun.objects.filter(user_id=user_id, start=day + timedelta(days=1)).first()
+    start, end = left.start if left else day, right.end if right else day
+    if left:
+        left.delete()
+    if right:
+        right.delete()
+    length = (end - start).days + 1
+    StreakRun.objects.create(user_id=user_id, start=start, end=end, length=length)
+    summary.longest = max(summary.longest, length)
+    if summary.last_day is None or end >= summary.last_day:
+        summary.last_day, summary.current_length = end, length
     summary.save()
 
 
@@ -285,9 +306,9 @@ def process_event(event_id):
             publish_offline_streaks(attempt)
     with transaction.atomic():
         # Shared user lock prevents two problems racing to extend the same day.
-        profile = Profile.objects.get(pk=initial['progress__user_id'])
-        summary, _ = StreakSummary.objects.get_or_create(user=profile, defaults={'timezone': STREAK_TIMEZONE_NAME})
-        summary = StreakSummary.objects.select_for_update().get(pk=profile.pk)
+        user_id = initial['progress__user_id']
+        summary, _ = StreakSummary.objects.get_or_create(user_id=user_id, defaults={'timezone': STREAK_TIMEZONE_NAME})
+        summary = StreakSummary.objects.select_for_update().get(pk=user_id)
         summary.timezone = STREAK_TIMEZONE_NAME
         event = StreakEvent.objects.select_for_update().select_related('progress').get(pk=event_id)
         now = timezone.now()
@@ -307,9 +328,9 @@ def process_event(event_id):
             event.save(update_fields=['previous_points', 'points', 'applied', 'pending', 'retry_at'])
             return False
         StreakContribution.objects.get_or_create(submission_id=event.submission_id, defaults={
-            'user_id': profile.pk, 'problem_id': event.progress.problem_id, 'day': event.day,
+            'user_id': user_id, 'problem_id': event.progress.problem_id, 'day': event.day,
             'previous_points': event.previous_points, 'points': event.points})
-        _add_day(profile.pk, event.day, summary)
+        _add_day(user_id, event.day, summary)
         event.pending = False
         event.retry_at = None
         event.save(update_fields=['previous_points', 'points', 'applied', 'pending', 'retry_at'])

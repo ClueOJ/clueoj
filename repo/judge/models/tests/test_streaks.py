@@ -103,10 +103,24 @@ class StreakTests(AchievementMixin, CommonDataMixin, TestCase):
 
     def test_same_day_improvements_and_problems_count_once(self):
         self.earn(20)
+        summary_updated_at = timezone.now() - timedelta(days=1)
+        StreakSummary.objects.filter(user=self.profile).update(updated_at=summary_updated_at)
         self.earn(30)
         self.earn(10, problem=create_problem(code='achievement2', is_public=True))
         self.assertEqual(len(self.days()), 1)
         self.assertEqual(StreakContribution.objects.count(), 3)
+        self.assertEqual(StreakSummary.objects.get(user=self.profile).updated_at, summary_updated_at)
+
+    def test_unchanged_progress_records_event_without_updating_progress(self):
+        self.earn(30)
+        sub = self.new(1)
+        with CaptureQueriesContext(connection) as queries:
+            self.finish(sub, 20)
+        self.assertFalse(any(query['sql'].lstrip().upper().startswith('UPDATE ') and
+                             StreakProgress._meta.db_table in query['sql'] for query in queries))
+        event = StreakEvent.objects.get(submission_id=sub.pk)
+        self.assertEqual((event.previous_points, event.points), (30, 30))
+        self.assertFalse(event.pending)
 
     def test_historical_best_is_seeded_without_a_day(self):
         old = Submission.objects.create(user=self.profile, problem=self.problem, language=self.language,
@@ -221,18 +235,17 @@ class StreakTests(AchievementMixin, CommonDataMixin, TestCase):
 
     @override_settings(STREAKS_BATCH_SIZE=25)
     def test_withheld_backlog_does_not_starve_ready_achievements(self):
-        # Four batches cover the entire 60-second retry interval with a
-        # 15-second Beat schedule. ID ordering would keep selecting them forever.
+        # Withheld results must leave room in the first batch for the ready event.
         for _ in range(100):
             self.finish(self.new(offline_hidden=True), 10)
         ready = self.finish(self.new(), 20)
-        now = timezone.now()
-        for tick in range(5):
-            with patch('django.utils.timezone.now', return_value=now + timedelta(seconds=15 * tick)):
-                drain_streak_work.run()
+        ready_event = StreakEvent.objects.get(submission_id=ready.pk)
+        with patch('judge.tasks.streaks.process_event', wraps=process_event) as process:
+            self.assertEqual(drain_streak_work.run(), 1)
+        process.assert_called_once_with(ready_event.pk)
         self.assertTrue(StreakContribution.objects.filter(submission_id=ready.pk).exists())
         self.assertEqual(StreakContribution.objects.count(), 1)
-        self.assertEqual(StreakEvent.objects.filter(pending=True, applied=False).count(), 100)
+        self.assertEqual(StreakEvent.objects.filter(pending=True, applied=False, retry_at__isnull=True).count(), 100)
 
     def test_late_grading_merges_days_on_original_submission_date(self):
         late = self.new(1)
@@ -452,8 +465,8 @@ class StreakTests(AchievementMixin, CommonDataMixin, TestCase):
         sub = self.finish(self.new(offline_hidden=True), 40)
         drain_streak_work.run()
         self.assertEqual(self.days(), [])
+        self.assertIsNone(StreakEvent.objects.get(submission_id=sub.pk).retry_at)
         Submission.objects.filter(pk=sub.pk).update(offline_hidden=False)
-        StreakEvent.objects.update(retry_at=None)
         drain_streak_work.run()
         self.assertEqual(self.days(), [streak_day(sub.date)])
         Submission.objects.filter(pk=sub.pk).update(offline_hidden=True)
@@ -499,6 +512,30 @@ class StreakTests(AchievementMixin, CommonDataMixin, TestCase):
         StreakEvent.objects.update(available_at=timezone.now(), retry_at=None)
         drain_streak_work.run()
         self.assertEqual(len(self.days()), 1)
+
+    def test_hidden_contest_enters_batch_after_publication(self):
+        contest = create_contest(key='hidden_streak', end_time=timezone.now() - timedelta(hours=1),
+                                 has_hidden_subtasks=True)
+        sub = self.finish(self.new(contest_object=contest), 40)
+        with patch('judge.tasks.streaks.process_event', wraps=process_event) as process:
+            self.assertEqual(drain_streak_work.run(), 0)
+        process.assert_not_called()
+        self.assertIsNone(StreakEvent.objects.get(submission_id=sub.pk).retry_at)
+        type(contest).objects.filter(pk=contest.pk).update(has_hidden_subtasks=False)
+        self.assertEqual(drain_streak_work.run(), 1)
+        self.assertEqual(self.days(), [streak_day(sub.date)])
+
+    def test_pending_events_without_boolean_hidden_flag_can_be_processed(self):
+        for points in (30, 40):
+            sub = self.finish(self.new(offline_hidden=True), points)
+            event = StreakEvent.objects.get(submission_id=sub.pk)
+            if points == 30:
+                event.snapshot.pop('offline_hidden')
+            else:
+                event.snapshot['offline_hidden'] = None
+            event.save(update_fields=['snapshot'])
+        self.assertEqual(drain_streak_work.run(), 2)
+        self.assertEqual(StreakContribution.objects.count(), 2)
 
     def test_evidence_hides_newly_private_problem_and_blind_contest(self):
         from django.test import RequestFactory
@@ -644,6 +681,14 @@ class StreakTests(AchievementMixin, CommonDataMixin, TestCase):
         drain_streak_work.run()
         self.assertEqual(len(self.days()), 2)
         self.assertEqual(StreakProgress.objects.get().best_points, 80)
+
+    def test_cumulative_vector_is_saved_when_total_rounds_to_same_score(self):
+        self.cumulative(totals=(1000000, 1000000))
+        sub = self.finish(self.new(), 0, vector=(1, 0))
+        progress = StreakProgress.objects.get()
+        self.assertEqual(progress.best_points, 0)
+        self.assertEqual(progress.subtasks, {'1': 1, '2': 0})
+        self.assertFalse(StreakEvent.objects.get(submission_id=sub.pk).pending)
 
     def test_cumulative_lower_raw_score_can_improve(self):
         self.cumulative()
@@ -927,7 +972,10 @@ class OfflineStreakRevealTests(AchievementMixin, CommonDataMixin, TestCase):
         attempt = self.start_offline()
         sub = self.offline_submission(attempt, 40)
         opened = self.base + timedelta(days=2)
-        self.drain(opened)
+        with patch('judge.tasks.streaks.process_event', wraps=process_event) as process:
+            self.drain(opened)
+        process.assert_not_called()
+        self.assertFalse(StreakSummary.objects.filter(user=self.profile).exists())
         self.assertEqual(self.days(), [])
         self.assertEqual(StreakProgress.objects.get().best_points, 0)
         self.reveal(attempt, opened)
