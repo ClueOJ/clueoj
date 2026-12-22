@@ -16,6 +16,7 @@ from django.utils import timezone
 from judge import event_poster as event
 from judge.bridge.base_handler import ZlibPacketHandler, proxy_list
 from judge.bridge.judge_list import DeferredSubmission, InvalidSubmission, retry_in_thread
+from judge.bridge.selection import JudgeSelection, ensure_connection as _ensure_connection
 from judge.caching import finished_submission
 from judge.judgeapi import record_terminal_update
 from judge.models import Judge, Language, LanguageLimit, Problem, Profile, \
@@ -23,7 +24,7 @@ from judge.models import Judge, Language, LanguageLimit, Problem, Profile, \
 from judge.utils.batch_scoring import finalize_batch_results, scaled_score, scoring_snapshot
 from judge.utils.judging_usage import PendingJudgingUsage
 from judge.utils.manual_subtasks import validate_manual_files
-from judge.utils.remote_data import CAPABILITY, TICKET_SALT, remote_manifest_for_problem, remote_ready
+from judge.utils.remote_data import CAPABILITY, TICKET_SALT, remote_ready
 from judge.utils.url import get_absolute_submission_file_url
 
 logger = logging.getLogger('judge.bridge')
@@ -37,13 +38,6 @@ SubmissionData = namedtuple(
     'batch_scoring data_lock invocation',
     defaults=(False,),
 )
-
-
-def _ensure_connection():
-    # close_if_unusable_or_obsolete treats autocommit=False as obsolete. Our packet
-    # and dispatch guards deliberately hold a transaction, so keep its connection.
-    if not db.connection.in_atomic_block:
-        db.connection.close_if_unusable_or_obsolete()
 
 
 class JudgeHandler(ZlibPacketHandler):
@@ -222,45 +216,24 @@ class JudgeHandler(ZlibPacketHandler):
         threading.Thread(target=self._ping_thread).start()
         self._connected()
 
-    def _can_judge_problem(self, problem, submission_id=None):
-        # Read the OJ setting before dispatch, including the first queued job
-        # during registration. The judge protocol does not carry this setting.
-        if not db.connection.in_atomic_block:
-            _ensure_connection()
-        if not Judge.objects.filter(name=self.name, is_remote=True).exists():
-            if getattr(settings, 'REMOTE_JUDGING_ENABLED', False):
-                from judge.models.submission import _problem_data_local_usable
-                from judge.utils.remote_data import can_wait_for_remote_data
-                if submission_id is not None:
-                    submitted = (Submission.objects.select_related('problem', 'problem__mirror_of')
-                                 .filter(pk=submission_id).first())
-                    original = submitted.problem if submitted else None
-                else:
-                    original = Problem.objects.select_related('mirror_of').filter(code=problem).first()
-                if original is not None and can_wait_for_remote_data(original):
-                    root = original.mirror_of if original.mirror_of_id else original
-                    # Inventory can outlive eviction. Check both selection and
-                    # direct dispatch; only actual local data permits a local run.
-                    return _problem_data_local_usable(root)
-            return True
-        if (CAPABILITY not in getattr(self, 'capabilities', ()) or
-                time.monotonic() < getattr(self, '_remote_retry_after', 0)):
-            return False
-        if submission_id is not None:
-            # The queue carries the root code; also check the original problem.
-            submitted = (Submission.objects.select_related('problem', 'problem__mirror_of')
-                         .filter(pk=submission_id).first())
-            original = submitted.problem if submitted else None
-        else:
-            original = Problem.objects.select_related('mirror_of').filter(code=problem).first()
-        return original is not None and remote_manifest_for_problem(original) is not None
+    def _can_judge_problem(self, problem, submission_id, selection):
+        if selection.is_remote(self.name):
+            return (CAPABILITY in getattr(self, 'capabilities', ()) and
+                    time.monotonic() >= getattr(self, '_remote_retry_after', 0) and
+                    selection.data_for(problem, submission_id).remote)
+        return (not getattr(settings, 'REMOTE_JUDGING_ENABLED', False) or
+                selection.data_for(problem, submission_id).local)
 
-    def can_judge(self, problem, executor, judge_id=None, submission_id=None):
-        can_fetch = (CAPABILITY in getattr(self, 'capabilities', ()) and
-                     Judge.objects.filter(name=self.name, is_remote=True).exists())
-        return ((problem in self.problems or can_fetch) and executor in self.executors and
-                ((not judge_id and not self.is_disabled) or self.name == judge_id) and
-                self._can_judge_problem(problem, submission_id))
+    def can_judge(self, problem, executor, judge_id=None, submission_id=None, *, selection=None):
+        if executor not in self.executors:
+            return False
+        if (judge_id and self.name != judge_id) or (not judge_id and self.is_disabled):
+            return False
+        selection = selection or JudgeSelection((self,))
+        if problem not in self.problems and (CAPABILITY not in getattr(self, 'capabilities', ()) or
+                                             not selection.is_remote(self.name)):
+            return False
+        return self._can_judge_problem(problem, submission_id, selection)
 
     @property
     def working(self):
@@ -378,7 +351,8 @@ class JudgeHandler(ZlibPacketHandler):
                 # A queued request must never read a different dataset from
                 # the one protected by its file-lock metadata.
                 raise InvalidSubmission(id)
-            if not self._can_judge_problem(root.code, submission_id=id):
+            # Availability can change after selection. Read it again under the data lock.
+            if not self._can_judge_problem(root.code, id, JudgeSelection((self,))):
                 raise DeferredSubmission(id)
             try:
                 self._submit(id, root.code, language, source)
