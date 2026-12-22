@@ -3992,20 +3992,8 @@ msgstr ""
 msgid "Authentication failure"
 msgstr ""
 
-#: judge/views/stats.py:116
-msgid "New Problems"
-msgstr ""
-
 #: judge/views/status.py:24 templates/submission/list.html:317
 msgid "Status"
-msgstr ""
-
-#: judge/views/status.py:33
-msgid "You must be admin to view this content."
-msgstr ""
-
-#: judge/views/status.py:36
-msgid "OJ Status"
 msgstr ""
 
 #: judge/views/status.py:118
@@ -4693,7 +4681,7 @@ msgid "Prev"
 msgstr ""
 
 #: templates/contest/contest-list-tabs.html:10
-#: templates/status/oj-status.html:82
+#: templates/user/user-streaks.html:105
 msgid "Today"
 msgstr ""
 
@@ -5324,7 +5312,7 @@ msgstr ""
 msgid "Problem AC Rate"
 msgstr ""
 
-#: templates/contest/stats.html:48 templates/status/oj-status.html:131
+#: templates/contest/stats.html:73
 msgid "Submissions by Language"
 msgstr ""
 
@@ -6512,83 +6500,21 @@ msgstr ""
 msgid "Runtime Info"
 msgstr ""
 
-#: templates/status/oj-status.html:62
-msgid "HH:mm:ss MMMM D, YYYY"
-msgstr ""
-
-#: templates/status/oj-status.html:73
-msgid "Custom Range"
-msgstr ""
-
-#: templates/status/oj-status.html:74
+#: templates/contest/ranking.html:475 templates/stats/judging-usage.html:69
 msgid "Apply"
 msgstr ""
 
-#: templates/status/oj-status.html:75
-msgid "Cancel"
-msgstr ""
-
-#: templates/status/oj-status.html:76 templates/user/user-about.html:15
+#: templates/user/user-about.html:15
 msgid "From"
-msgstr ""
-
-#: templates/status/oj-status.html:77
-msgid "To"
-msgstr ""
-
-#: templates/status/oj-status.html:80
-msgid "Last Minute"
-msgstr ""
-
-#: templates/status/oj-status.html:81
-msgid "Last Hour"
-msgstr ""
-
-#: templates/status/oj-status.html:83
-msgid "Yesterday"
-msgstr ""
-
-#: templates/status/oj-status.html:84
-msgid "Last 7 Days"
-msgstr ""
-
-#: templates/status/oj-status.html:85
-msgid "Last 14 Days"
-msgstr ""
-
-#: templates/status/oj-status.html:86
-msgid "Last 30 Days"
-msgstr ""
-
-#: templates/status/oj-status.html:87
-msgid "Last 60 Days"
-msgstr ""
-
-#: templates/status/oj-status.html:88
-msgid "Last 90 Days"
-msgstr ""
-
-#: templates/status/oj-status.html:121
-msgid "Submissions by Day"
-msgstr ""
-
-#: templates/status/oj-status.html:132
-msgid "Submissions Result"
-msgstr ""
-
-#: templates/status/oj-status.html:147
-msgid "Queue Time"
-msgstr ""
-
-#: templates/status/oj-status.html:157
-msgid "Organization Submissions/New Problems by Day"
 msgstr ""
 
 #: templates/status/status-tabs.html:4
 msgid "Judges"
 msgstr ""
 
-#: templates/status/status-tabs.html:5 templates/tag/list.html:117
+#: templates/problem/data_virtual_judge.html:33
+#: templates/problem/data_virtual_judge.html:64
+#: templates/submission/status.html:142
 msgid "OJ"
 msgstr ""
 
