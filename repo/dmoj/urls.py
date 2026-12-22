@@ -16,7 +16,7 @@ from martor.views import markdown_search_user
 from judge.feed import AtomBlogFeed, AtomCommentFeed, AtomProblemFeed, BlogFeed, CommentFeed, ProblemFeed
 from judge.sitemap import sitemaps
 from judge.views import TitledTemplateView, api, blog, comment, contests, exams, judging_usage, language, license, \
-    mailgun, organization, preview, problem, problem_manage, ranked_submission, register, resolver, stats, status, \
+    mailgun, organization, preview, problem, problem_manage, ranked_submission, register, resolver, status, \
     storage_admin, submission, tasks, ticket, two_factor, user, widgets
 from judge.views import batch_submit, conservative, exam_offline, import_users, invocations, notification, \
     organization_notifications, problem_test_data_usage
@@ -368,7 +368,6 @@ urlpatterns = [
     path('runtimes/', language.LanguageList.as_view(), name='runtime_list'),
     path('runtimes/matrix/', status.version_matrix, name='version_matrix'),
     path('status/', status.status_all, name='status_all'),
-    path('status/oj/', status.status_oj, name='status_oj'),
     path('tools/', include([
         path('', status.admin_tools, name='admin_tools'),
         path('batch-submit/', include([
@@ -477,8 +476,6 @@ urlpatterns = [
         path('blog/rss/', BlogFeed(), name='blog_rss'),
         path('blog/atom/', AtomBlogFeed(), name='blog_atom'),
     ])),
-
-    path('stats/data/all/', stats.all_data, name='stats_data_all'),
 
     path('notifications/', include([
         path('', notification.NotificationList.as_view(), name='notification_list'),

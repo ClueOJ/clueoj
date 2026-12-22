@@ -3,7 +3,6 @@
 {% block tabs %}
     {{ make_tab('judges', 'fa-server', url('status_all'), _('Judges')) }}
     {% if request.user.is_superuser %}
-        {{ make_tab('OJ', 'fa-server', url('status_oj'), _('OJ')) }}
         {{ make_tab('tools', 'fa-wrench', url('admin_tools'), _('Tools')) }}
     {% endif %}
     {% if request.user.is_superuser %}{{ make_tab('storage', 'fa-hdd-o', url('status_storage'), _('Storage')) }}{% endif %}

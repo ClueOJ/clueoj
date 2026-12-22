@@ -4285,21 +4285,9 @@ msgstr "Mã kích hoạt không hợp lệ"
 msgid "Authentication failure"
 msgstr "Xác thực không thành công"
 
-#: judge/views/stats.py:115
-msgid "New Problems"
-msgstr "Bài mới"
-
 #: judge/views/status.py:24 templates/submission/list.html:315
 msgid "Status"
 msgstr "Trạng thái"
-
-#: judge/views/status.py:33
-msgid "You must be admin to view this content."
-msgstr ""
-
-#: judge/views/status.py:36
-msgid "OJ Status"
-msgstr "Trạng thái của OJ"
 
 #: judge/views/status.py:118
 msgid "Version matrix"
@@ -5018,7 +5006,7 @@ msgid "Prev"
 msgstr "Trước"
 
 #: templates/contest/contest-list-tabs.html:10
-#: templates/status/oj-status.html:82
+#: templates/user/user-streaks.html:105
 msgid "Today"
 msgstr "Hôm nay"
 
@@ -5623,7 +5611,7 @@ msgstr "Xem thành viên tham gia"
 msgid "Filter"
 msgstr "Lọc"
 
-#: templates/contest/ranking.html:695 templates/status/oj-status.html:74
+#: templates/contest/ranking.html:475 templates/stats/judging-usage.html:69
 msgid "Apply"
 msgstr "Chọn"
 
@@ -5695,7 +5683,7 @@ msgstr "Phân phối theo trạng thái"
 msgid "Problem AC Rate"
 msgstr "Tỉ lệ AC"
 
-#: templates/contest/stats.html:47 templates/status/oj-status.html:131
+#: templates/contest/stats.html:73
 msgid "Submissions by Language"
 msgstr "Bài nộp theo ngôn ngữ"
 
@@ -6971,79 +6959,17 @@ msgstr "Không có máy chấm nào tại thời điểm này."
 msgid "Runtime Info"
 msgstr "Thông tin trình chấm"
 
-#: templates/status/oj-status.html:62
-msgid "HH:mm:ss MMMM D, YYYY"
-msgstr "HH:mm:ss D MMMM, YYYY"
-
-#: templates/status/oj-status.html:73
-msgid "Custom Range"
-msgstr "Khoảng tuỳ chọn"
-
-#: templates/status/oj-status.html:75
-msgid "Cancel"
-msgstr "Huỷ"
-
-#: templates/status/oj-status.html:76 templates/user/user-about.html:15
+#: templates/user/user-about.html:15
 msgid "From"
 msgstr "Từ"
-
-#: templates/status/oj-status.html:77
-msgid "To"
-msgstr "Đến"
-
-#: templates/status/oj-status.html:80
-msgid "Last Minute"
-msgstr "Một phút qua"
-
-#: templates/status/oj-status.html:81
-msgid "Last Hour"
-msgstr "Một giờ qua"
-
-#: templates/status/oj-status.html:83
-msgid "Yesterday"
-msgstr "Hôm qua"
-
-#: templates/status/oj-status.html:84
-msgid "Last 7 Days"
-msgstr "7 ngày qua"
-
-#: templates/status/oj-status.html:85
-msgid "Last 14 Days"
-msgstr "14 ngày qua"
-
-#: templates/status/oj-status.html:86
-msgid "Last 30 Days"
-msgstr "30 ngày qua"
-
-#: templates/status/oj-status.html:87
-msgid "Last 60 Days"
-msgstr "60 ngày qua"
-
-#: templates/status/oj-status.html:88
-msgid "Last 90 Days"
-msgstr "90 ngày qua"
-
-#: templates/status/oj-status.html:121
-msgid "Submissions by Day"
-msgstr "Bài nộp theo ngày"
-
-#: templates/status/oj-status.html:132
-msgid "Submissions Result"
-msgstr "Kết quả bài nộp"
-
-#: templates/status/oj-status.html:147
-msgid "Queue Time"
-msgstr "Thời gian chờ"
-
-#: templates/status/oj-status.html:157
-msgid "Organization Submissions/New Problems by Day"
-msgstr "Danh sách bài nộp/bài tập mới của tổ chức"
 
 #: templates/status/status-tabs.html:4
 msgid "Judges"
 msgstr "Máy chấm"
 
-#: templates/status/status-tabs.html:5 templates/tag/list.html:114
+#: templates/problem/data_virtual_judge.html:33
+#: templates/problem/data_virtual_judge.html:64
+#: templates/submission/status.html:142
 msgid "OJ"
 msgstr "OJ"
 
