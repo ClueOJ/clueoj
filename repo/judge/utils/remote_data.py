@@ -144,12 +144,30 @@ def remote_ready(root, include_manifest=False):
     return row if row and row.sha256 and row.sha256 == row.ready_sha256 else None
 
 
-def remote_manifest_for_problem(problem):
-    """Return the dispatchable manifest for the original submitted problem."""
-    if (not settings.REMOTE_JUDGING_ENABLED or not settings.REMOTE_JUDGE_DATA_URL or
+def _remote_root(problem):
+    if (not getattr(settings, 'REMOTE_JUDGING_ENABLED', False) or
+            not getattr(settings, 'REMOTE_JUDGE_DATA_URL', '') or
             not problem.is_locked or problem.is_manually_managed or problem.has_external_problem):
         return None
-    return remote_ready(problem.mirror_of if problem.is_mirror else problem)
+    return problem.mirror_of if problem.mirror_of_id else problem
+
+
+def remote_manifest_for_problem(problem):
+    """Return the dispatchable manifest for the original submitted problem."""
+    root = _remote_root(problem)
+    return remote_ready(root) if root is not None else None
+
+
+def storage_ready_for_bootstrap(problem):
+    """Check the storage projection only when the OJ manifest is missing."""
+    from judge.models import StorageProblemUsage
+
+    root = _remote_root(problem)
+    if root is None or not root.is_locked or root.is_manually_managed or root.is_mirror or root.has_external_problem:
+        return False
+    return StorageProblemUsage.objects.filter(
+        problem_id=root.pk, catalog_state='present', r2_status__iexact='ready', stale=False,
+    ).exists()
 
 
 def can_wait_for_remote_data(problem):
@@ -158,16 +176,4 @@ def can_wait_for_remote_data(problem):
     A storage READY projection permits waiting for bootstrap, not dispatch.
     The bridge still requires an OJ-owned READY manifest for a remote client.
     """
-    if (not getattr(settings, 'REMOTE_JUDGING_ENABLED', False) or
-            not getattr(settings, 'REMOTE_JUDGE_DATA_URL', '') or
-            not problem.is_locked or problem.is_manually_managed or problem.has_external_problem):
-        return False
-    root = problem.mirror_of if problem.mirror_of_id else problem
-    if not root.is_locked or root.is_manually_managed or root.is_mirror or root.has_external_problem:
-        return False
-    if remote_ready(root) is not None:
-        return True
-    from judge.models import StorageProblemUsage
-    return StorageProblemUsage.objects.filter(
-        problem_id=root.pk, catalog_state='present', r2_status__iexact='ready', stale=False,
-    ).exists()
+    return remote_manifest_for_problem(problem) is not None or storage_ready_for_bootstrap(problem)

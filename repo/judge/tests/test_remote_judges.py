@@ -8,6 +8,7 @@ from django.test import RequestFactory, TestCase, TransactionTestCase, override_
 from judge.admin.runtime import JudgeAdmin
 from judge.bridge.judge_handler import JudgeHandler
 from judge.bridge.judge_list import DeferredSubmission, JudgeList
+from judge.judge_priority import REJUDGE_PRIORITY
 from judge.models import Judge, Language, Problem, ProblemDataManifest, StorageProblemUsage, Submission
 from judge.models.tests.util import create_problem, create_user
 from judge.utils.remote_data import CAPABILITY, manifest_digest
@@ -42,6 +43,151 @@ class RemoteJudgeRoutingTests(TestCase):
 
     def submission(self, problem):
         return Submission.objects.create(problem=problem, user=self.user.profile, language=self.language)
+
+    @patch('judge.models.problem_data.problem_data_storage.exists', return_value=False)
+    def test_selection_reads_one_mirror_and_checks_local_files_once_for_the_fleet(self, exists):
+        for remotes, locals_ in ((1, 1), (24, 4)):
+            with self.subTest(remotes=remotes, locals=locals_):
+                judges = JudgeList()
+                fleet = [Judge(name='worker-%d-%d' % (remotes, i), is_remote=i < remotes)
+                         for i in range(remotes + locals_)]
+                Judge.objects.bulk_create(fleet)
+                for worker in fleet:
+                    handler = self.handler(worker)
+                    handler.submit = Mock()
+                    if worker.is_remote:
+                        handler.problems = {}
+                    judges.judges.add(handler)
+                submission = self.submission(self.mirror)
+                exists.reset_mock()
+                # Judge flags, submitted problem with root, manifest, local file metadata.
+                with self.assertNumQueries(4):
+                    judges.judge(submission.pk, self.root.code, self.language.key, 'source', None, 0)
+                exists.assert_called_once_with(self.root.code + '/init.yml')
+                self.assertIn(judges.submission_map[submission.pk].name, [j.name for j in fleet if j.is_remote])
+
+    def test_busy_fleet_queues_without_queries_and_reserves_last_slot_for_live_work(self):
+        jobs = [self.submission(self.root) for _ in range(2)]
+        judges = JudgeList()
+        first, second = self.handler(self.remote), self.handler(Judge.objects.create(name='second', is_remote=True))
+        for worker in (first, second):
+            worker._working = 999
+            worker.submit = Mock()
+            judges.judges.add(worker)
+        with self.assertNumQueries(0):
+            judges.judge(jobs[0].pk, self.root.code, self.language.key, 'source', None, REJUDGE_PRIORITY)
+        first._working = False
+        judges.judge(jobs[1].pk, self.root.code, self.language.key, 'source', None, REJUDGE_PRIORITY)
+        first.submit.assert_not_called()
+        self.assertEqual(set(judges.node_map), {job.pk for job in jobs})
+        second._working = False
+        judges.retry_queued()
+        self.assertIn(jobs[0].pk, judges.submission_map)
+
+    def test_queued_dispatch_superseded_before_handoff_is_dropped(self):
+        submission = self.submission(self.root)
+        remote = self.handler(self.remote)
+        judges = remote.judges
+        judges.judge(submission.pk, self.root.code, self.language.key, 'source', None, 0, dispatch_id='old')
+        Submission.objects.filter(pk=submission.pk).update(status='QU', batch_scoring={'dispatch_id': 'new'})
+        with self.assertLogs('judge.bridge', level='WARNING'):
+            judges.register(remote)
+        remote.send.assert_not_called()
+        self.assertNotIn(submission.pk, judges.node_map)
+        self.assertNotIn(submission.pk, judges.submission_map)
+        self.assertNotIn(submission.pk, judges.dispatch_ids)
+        self.assertIn(remote, judges.judges)
+
+    @patch('judge.models.submission._problem_data_local_usable', return_value=False)
+    def test_retry_shares_unready_data_and_refreshes_judge_flags_on_next_pass(self, local_data):
+        submission = self.submission(self.root)
+        judges = JudgeList()
+        judges.judge(submission.pk, self.root.code, self.language.key, 'source', None, 0)
+        publication = ProblemDataManifest.objects.get(problem=self.root)
+        ProblemDataManifest.objects.filter(pk=publication.pk).update(ready_sha256='')
+        StorageProblemUsage.objects.create(problem=self.root, code=self.root.code, local_status='missing',
+                                           r2_status='READY', stale=False)
+        workers = [self.handler(worker) for worker in (self.remote, self.local, Judge.objects.create(name='other'))]
+        for worker in workers:
+            worker.submit = Mock()
+        judges.judges.update(workers)
+        # Judge flags, problem, manifest and bootstrap state, even with multiple idle judges.
+        with self.assertNumQueries(4):
+            judges.retry_queued()
+        self.assertIn(submission.pk, judges.node_map)
+        local_data.assert_called_once()
+
+        ProblemDataManifest.objects.filter(pk=publication.pk).update(ready_sha256=publication.sha256)
+        Judge.objects.filter(pk=self.remote.pk).update(is_remote=False)
+        Judge.objects.filter(pk=self.local.pk).update(is_remote=True)
+        judges.retry_queued()
+        self.assertIs(judges.submission_map[submission.pk], workers[1])
+        workers[1].submit.assert_called_once()
+
+    def test_queue_keeps_distinct_originals_for_same_root(self):
+        blocked = self.submission(self.mirror)
+        ready = self.submission(self.root)
+        Problem.objects.filter(pk=self.mirror.pk).update(is_manually_managed=True)
+        remote = self.handler(self.remote)
+        remote.submit = Mock()
+        judges = JudgeList()
+        for submission in (blocked, ready):
+            judges.judge(submission.pk, self.root.code, self.language.key, 'source', None, 0)
+        judges.register(remote)
+        remote.submit.assert_called_once_with(ready.pk, self.root.code, self.language.key, 'source')
+        self.assertIn(blocked.pk, judges.node_map)
+
+    def test_each_remote_still_needs_its_own_capability_executor_and_cooldown(self):
+        judges = JudgeList()
+        submission = self.submission(self.root)
+        workers = [self.handler(Judge.objects.create(name='remote-%d' % i, is_remote=True)) for i in range(6)]
+        for worker in workers:
+            worker.submit = Mock()
+        workers[0].capabilities.clear()
+        workers[1].executors.clear()
+        workers[2]._remote_retry_after = float('inf')
+        workers[3].is_disabled = True
+        workers[5].problems = {}
+        workers[5].load = 100
+        judges.judges.update(workers)
+        judges.judge(submission.pk, self.root.code, self.language.key, 'source', None, 0,
+                     banned_judges=[workers[4].name])
+        self.assertIs(judges.submission_map[submission.pk], workers[5])
+
+    @patch('judge.bridge.judge_handler.threading.Timer')
+    def test_manifest_revoked_after_selection_defers_same_dispatch_until_ready(self, timer):
+        submission = self.submission(self.mirror)
+        Submission.objects.filter(pk=submission.pk).update(status='QU', batch_scoring={'dispatch_id': 'run'})
+        remote = self.handler(self.remote)
+        judges = remote.judges
+        judges.judges.add(remote)
+        publication = ProblemDataManifest.objects.get(problem=self.root)
+        dispatch = remote.submit
+
+        def revoke_then_dispatch(*args):
+            ProblemDataManifest.objects.filter(pk=publication.pk).update(ready_sha256='')
+            dispatch(*args)
+
+        with patch.object(remote, 'submit', side_effect=revoke_then_dispatch):
+            judges.judge(submission.pk, self.root.code, self.language.key, 'source', None, 0, dispatch_id='run')
+        remote.send.assert_not_called()
+        self.assertIn(submission.pk, judges.node_map)
+        self.assertEqual(judges.dispatch_ids[submission.pk], 'run')
+        ProblemDataManifest.objects.filter(pk=publication.pk).update(ready_sha256=publication.sha256)
+        judges.retry_queued()
+        remote.send.assert_called_once()
+        self.assertEqual(remote.send.call_args.args[0]['meta']['dispatch-id'], 'run')
+        self.assertNotIn(submission.pk, judges.node_map)
+
+    @patch('judge.models.submission._problem_data_local_usable', side_effect=[True, False])
+    def test_local_eviction_between_selection_and_dispatch_stays_queued(self, local_data):
+        submission = self.submission(self.root)
+        local = self.handler(self.local)
+        local.judges.judges.add(local)
+        local.judges.judge(submission.pk, self.root.code, self.language.key, 'source', None, 0)
+        self.assertEqual(local_data.call_count, 2)
+        local.send.assert_not_called()
+        self.assertIn(submission.pk, local.judges.node_map)
 
     def test_existing_default_is_local_and_local_can_judge_manual_root_and_mirror(self):
         self.assertFalse(self.local.is_remote)

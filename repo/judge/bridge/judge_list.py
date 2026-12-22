@@ -5,6 +5,7 @@ from threading import RLock
 
 from django.db import connections
 
+from judge.bridge.selection import JudgeSelection
 from judge.judge_priority import PRIORITY_COUNT, REJUDGE_PRIORITY, SELECTED_CONTEST_PRIORITY
 
 try:
@@ -54,8 +55,9 @@ class JudgeList(object):
         self.judges.discard(judge)
         judge.disconnect(force=True)
 
-    def _handle_free_judge(self, judge, max_priority=None):
+    def _handle_free_judge(self, judge, max_priority=None, selection=None):
         with self.lock:
+            selection = selection or JudgeSelection((judge,))
             node = self.queue.first
             priority = 0
             while node:
@@ -69,13 +71,14 @@ class JudgeList(object):
                 else:
                     id, problem, language, source, judge_id, banned_judges = node.value
                     if (judge.name not in banned_judges and
-                            judge.can_judge(problem, language, judge_id, submission_id=id)):
+                            judge.can_judge(problem, language, judge_id, submission_id=id, selection=selection)):
                         self.submission_map[id] = judge
                         judge._retry_request = (id, problem, language, source, judge_id, priority, banned_judges)
                         try:
                             judge.submit(id, problem, language, source)
                         except DeferredSubmission:
                             self._unassign(id, judge)
+                            selection.discard(problem, id)
                             node = node.next
                             continue
                         except InvalidSubmission:
@@ -88,9 +91,7 @@ class JudgeList(object):
                         except Exception:
                             logger.exception('Failed to dispatch %d (%s, %s) to %s', id, problem, language, judge.name)
                             self._remove_failed_judge(judge, id)
-                            for candidate in list(self.judges):
-                                if not candidate.working:
-                                    self._handle_free_judge(candidate, max_priority)
+                            self._retry_free_judges(max_priority=max_priority)
                             return
                         logger.info('Dispatched queued submission %d: %s', id, judge.name)
                         self.queue.remove(node)
@@ -120,9 +121,14 @@ class JudgeList(object):
 
     def retry_queued(self):
         with self.lock:
-            for judge in list(self.judges):
-                if not judge.working:
-                    self._handle_free_judge(judge)
+            self._retry_free_judges()
+
+    def _retry_free_judges(self, max_priority=None, skip=None):
+        judges = [judge for judge in self.judges if judge is not skip and not judge.working]
+        selection = JudgeSelection(judges)
+        for judge in judges:
+            if judge in self.judges and not judge.working:
+                self._handle_free_judge(judge, max_priority, selection)
 
     def defer(self, judge, submission, dispatch_id):
         with self.lock:
@@ -226,11 +232,16 @@ class JudgeList(object):
             if dispatch_id:
                 self.dispatch_ids[id] = dispatch_id
 
-            candidates = [
-                judge for judge in self.judges
-                if judge.name not in banned_judges and
-                judge.can_judge(problem, language, judge_id, submission_id=id)
-            ]
+            selection = JudgeSelection(self.judges)
+            candidates = []
+            # With no free slot we can enqueue without touching the DB. Otherwise
+            # count busy compatible judges too, to reserve the last slot on rejudge.
+            if any(not judge.working and not judge.is_disabled for judge in self.judges):
+                candidates = [
+                    judge for judge in self.judges
+                    if judge.name not in banned_judges and
+                    judge.can_judge(problem, language, judge_id, submission_id=id, selection=selection)
+                ]
             available = [judge for judge in candidates if not judge.working and not judge.is_disabled]
             if judge_id:
                 logger.info('Specified judge %s is%savailable', judge_id, ' ' if available else ' not ')
@@ -242,7 +253,7 @@ class JudgeList(object):
                 judge = min(available, key=lambda judge: (judge.load, random()))
                 if not isinstance(self.queue.first.value, PriorityMarker):
                     # Give queued priority contests first use of this judge if their tests are ready.
-                    self._handle_free_judge(judge, max_priority=SELECTED_CONTEST_PRIORITY)
+                    self._handle_free_judge(judge, max_priority=SELECTED_CONTEST_PRIORITY, selection=selection)
                     available = [candidate for candidate in available
                                  if candidate in self.judges and not candidate.working]
                     if judge not in available:
@@ -258,9 +269,7 @@ class JudgeList(object):
                     self._unassign(id, judge)
                     self.node_map[id] = self.queue.insert(
                         (id, problem, language, source, judge_id, banned_judges), self.priority[priority])
-                    for candidate in list(self.judges):
-                        if candidate is not judge and not candidate.working:
-                            self._handle_free_judge(candidate)
+                    self._retry_free_judges(skip=judge)
                 except InvalidSubmission:
                     logger.warning('Dropping vanished submission %d', id)
                     self._unassign(id, judge)
