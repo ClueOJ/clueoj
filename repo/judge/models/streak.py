@@ -40,9 +40,12 @@ class StreakContribution(models.Model):
     day = models.DateField()
     previous_points = models.DecimalField(max_digits=20, decimal_places=3)
     points = models.DecimalField(max_digits=20, decimal_places=3)
+    # NULL for existing awards and writes by pre-cutover workers.
+    day_due_at = models.DateTimeField(null=True, editable=False)
 
     class Meta:
         indexes = [
+            models.Index(fields=['day_due_at', 'id'], name='streak_contrib_work_idx'),
             models.Index(fields=['user', 'day'], name='streak_contrib_day_idx'),
             models.Index(fields=['user', 'problem_id'], name='streak_contrib_pair_idx'),
         ]

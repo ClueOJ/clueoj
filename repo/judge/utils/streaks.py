@@ -70,11 +70,20 @@ def baseline_progress(user_id, problem, submissions=None):
     return score_decimal(rows.aggregate(points=Max('points'))['points']), {}
 
 
-def prepare_streak_run(submission, problem, *, initial):
+def uses_dispatch_best(user_id):
+    cohort = settings.STREAKS_BEST_USERS
+    return settings.STREAKS_BEST_ENABLED and (not cohort or user_id in cohort)
+
+
+def prepare_streak_run(submission, problem, *, initial, offline_version=None):
     """Called under the dispatch Problem lock, BEFORE resetting an old result."""
     metadata = {'kind': 'initial' if initial else 'rejudge', 'eligible': False}
     if not initial or not enabled():
         return metadata
+    best = uses_dispatch_best(submission.user_id) if offline_version is None else offline_version
+    if best:
+        from judge.utils.streak_best import prepare
+        return prepare(submission, problem, metadata, offline_version is True or submission.offline_hidden)
     epoch = StreakEpoch.objects.filter(pk=1).first()
     if (epoch is None or submission.pk <= epoch.submission_id or submission.date < epoch.started_at or
             problem.subtask_score_state not in ('OFF', 'ON') or
@@ -114,18 +123,36 @@ def _update_progress(progress, snapshot, *, apply=True):
     return before, after
 
 
-def record_completion(submission):
-    """Capture the initial final result atomically with its score/batch results.
+def consume_best_snapshot(submission):
+    """Consume the frozen score in the same write as the result, including ties."""
+    run = submission.batch_scoring or {}
+    metadata = run.get('streak', {})
+    if metadata.get('version') == 3 and metadata.get('kind') == 'initial' and metadata.get('eligible'):
+        run['streak'] = {'kind': 'initial', 'version': 3, 'eligible': False}
+        return metadata
 
-    The high-water mark advances here, in completion order, rather than when a
-    delayed worker happens to consume it. Rejudge/publication signals never call
-    this function. The outbox contains no FK to mutable submissions/problems.
-    """
+
+def record_completion(submission, *, snapshot=None):
+    """Route by the reserved dispatch, even across a change of rollout settings."""
     from judge.models import ExamOfflineSubmission
     from judge.utils.subtask_scoring import cumulative_result_vector
     from judge.utils.batch_scoring import scoring_dataset
 
+    if snapshot:
+        from judge.utils.streak_best import complete
+        return complete(submission, snapshot)
     metadata = (submission.batch_scoring or {}).get('streak', {})
+    if metadata.get('version') == 3:
+        # Callers outside bridge/external can also submit a locked result.
+        snapshot = consume_best_snapshot(submission)
+        if not snapshot:
+            return
+        current = Submission.objects.filter(pk=submission.pk, batch_scoring__streak__eligible=True,
+                                            batch_scoring__dispatch_id=submission.batch_scoring['dispatch_id'])
+        if current.update(batch_scoring=submission.batch_scoring):
+            from judge.utils.streak_best import complete
+            return complete(submission, snapshot)
+        return
     if (not enabled() or metadata.get('kind') != 'initial' or not metadata.get('eligible') or
             submission.status != 'D' or scoring_dataset(submission) != 'full'):
         return
@@ -290,6 +317,19 @@ def _add_day(user_id, day, summary):
     if summary.last_day is None or end >= summary.last_day:
         summary.last_day, summary.current_length = end, length
     summary.save()
+
+
+def award_pending_days(user_id, ids):
+    """Only day projection is asynchronous. Never reread a submission here."""
+    with transaction.atomic():
+        summary, _ = StreakSummary.objects.select_for_update().get_or_create(
+            user_id=user_id, defaults={'timezone': STREAK_TIMEZONE_NAME})
+        summary.timezone = STREAK_TIMEZONE_NAME
+        pending = StreakContribution.objects.filter(user_id=user_id, pk__in=ids, day_due_at__lte=timezone.now())
+        days = set(pending.select_for_update().values_list('day', flat=True))
+        for day in sorted(days):
+            _add_day(user_id, day, summary)
+        return pending.update(day_due_at=None) if days else 0
 
 
 def process_event(event_id):

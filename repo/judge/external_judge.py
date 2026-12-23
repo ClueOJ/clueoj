@@ -469,7 +469,7 @@ def finalize_external_submission(submission, ext_sub, data):
     memory_kb = data.get('memoryKb')
 
     from django.db import transaction
-    from judge.utils.streaks import record_completion
+    from judge.utils.streaks import consume_best_snapshot, record_completion
     with transaction.atomic():
         from judge.models import Problem
         problem = Problem.objects.select_for_update().get(pk=submission.problem_id)
@@ -482,7 +482,9 @@ def finalize_external_submission(submission, ext_sub, data):
             return False
         if score_text and score_text != ext_sub.pcd_score_text:
             ExternalSubmission.objects.filter(pk=ext_sub.pk).update(pcd_score_text=score_text, updated_at=timezone.now())
+        streak_snapshot = consume_best_snapshot(submission)
         Submission.objects.filter(id=submission.id).update(
+            batch_scoring=submission.batch_scoring,
             status=status,
             result=result,
             case_points=case_points,
@@ -495,7 +497,7 @@ def finalize_external_submission(submission, ext_sub, data):
         )
         SubmissionTestCase.objects.filter(submission=submission).delete()
         submission.refresh_from_db()
-        record_completion(submission)
+        record_completion(submission, snapshot=streak_snapshot)
     _finish_submission_updates(submission)
     return True
 

@@ -691,11 +691,12 @@ class JudgeHandler(ZlibPacketHandler):
                 submission.memory = memory
                 submission.points = sub_points
                 submission.result = status_codes[status]
+                from judge.utils.streaks import consume_best_snapshot, record_completion
+                streak_snapshot = consume_best_snapshot(submission)
                 # Admission and publication fields belong to their lifecycle.
                 submission.save(update_fields=['case_points', 'case_total', 'status', 'time',
                                                'memory', 'points', 'result', 'batch_scoring'])
-                from judge.utils.streaks import record_completion
-                record_completion(submission)
+                record_completion(submission, snapshot=streak_snapshot)
 
         except (ValueError, ValidationError) as exc:
             message = ' '.join(exc.messages) if isinstance(exc, ValidationError) else str(exc)

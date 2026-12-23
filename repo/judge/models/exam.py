@@ -200,6 +200,7 @@ class ExamScoreMilestone(models.Model):
 
 
 class ExamOfflineAttempt(models.Model):
+    streak_best = models.BooleanField(null=True, editable=False)
     user = models.ForeignKey('judge.Profile', on_delete=models.PROTECT, related_name='offline_attempts')
     # NULL for finished attempts; a database constraint also prevents duplicate active attempts.
     active_user = models.OneToOneField('judge.Profile', null=True, blank=True,
@@ -219,6 +220,9 @@ class ExamOfflineAttempt(models.Model):
 
 
 class ExamOfflineAttemptProblem(models.Model):
+    # Only retained while initial results are outstanding after first reveal.
+    streak_state = models.JSONField(null=True, editable=False)
+    streak_check_at = models.DateTimeField(null=True, editable=False, db_index=True)
     attempt = models.ForeignKey(ExamOfflineAttempt, on_delete=models.CASCADE, related_name='problems')
     problem = models.ForeignKey('judge.Problem', on_delete=models.PROTECT)
     points = models.FloatField()
@@ -232,5 +236,7 @@ class ExamOfflineAttemptProblem(models.Model):
 
 
 class ExamOfflineSubmission(models.Model):
+    # Immutable initial result, consumed at reveal even after a rejudge.
+    streak_result = models.JSONField(null=True, editable=False)
     attempt_problem = models.ForeignKey(ExamOfflineAttemptProblem, on_delete=models.CASCADE, related_name='submissions')
     submission = models.OneToOneField('judge.Submission', on_delete=models.PROTECT, related_name='offline_entry')

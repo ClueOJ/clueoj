@@ -127,6 +127,12 @@ msgstr "Đã kết thúc"
 msgid "Days"
 msgstr "Ngày"
 
+msgid "For practice submissions or submissions made during a contest, we save your best score when we send the submission for grading. If the first full result improves that score, you earn the submission day in Vietnam time."
+msgstr "Với bài luyện tập hoặc trong contest, hệ thống lưu điểm tốt nhất của bạn lúc gửi chấm. Nếu kết quả lần đầu chấm đủ test vượt mốc này, bạn được tính chuỗi vào ngày nộp theo giờ Việt Nam."
+
+msgid "For offline exams, we compare against your best just before you first reveal the results. Late results use the same baseline and reveal day. Cumulative problems combine the best score for each subtask."
+msgstr "Với thi thử offline, hệ thống lấy điểm tốt nhất ngay trước khi bạn mở kết quả lần đầu. Lượt chấm xong muộn vẫn dùng mốc và ngày mở đó. Bài cộng dồn lấy điểm tốt nhất của từng subtask."
+
 msgid "Earn a streak day when a new submission improves your personal best on a public practice problem, including cumulative subtask scores. Streak days always use Vietnam time."
 msgstr "Một ngày được ghi nhận khi bài nộp mới tăng điểm tốt nhất của bạn trên bài luyện tập công khai, kể cả điểm cộng dồn subtasks. Ngày chuỗi luôn tính theo giờ Việt Nam."
 

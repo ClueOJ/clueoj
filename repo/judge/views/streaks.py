@@ -2,7 +2,7 @@ from datetime import date, timedelta
 
 from django.core.cache.backends.locmem import LocMemCache
 from django.core.paginator import Paginator
-from django.db.models import F
+from django.db.models import Exists, F, OuterRef
 from django.http import Http404
 from django.utils import timezone
 from django.utils.decorators import method_decorator
@@ -13,7 +13,7 @@ from django.views.decorators.cache import never_cache
 
 from judge.middleware import FinalNotFoundResponse
 from judge.models import Profile, StreakContribution, StreakEpoch, StreakEvent, StreakRun, Submission
-from judge.utils.streaks import STREAK_TIMEZONE_NAME, enabled, results_published, streak_day
+from judge.utils.streaks import STREAK_TIMEZONE_NAME, enabled, results_published, streak_day, uses_dispatch_best
 from judge.views.user import UserPage
 
 
@@ -91,9 +91,15 @@ class UserStreakPage(UserPage):
         if first_day and (year < first_day.year or (selected and selected < first_day)):
             return FinalNotFoundResponse(_('No streak data yet'), content_type='text/plain; charset=utf-8')
         # Check visibility before UserPage converts a missing user to its friendly message.
+        # Neither hidden submissions nor a mere pending publication should set this badge.
+        pending = StreakContribution.objects.filter(user=OuterRef('pk'), day_due_at__isnull=False)
+        legacy = StreakEvent.objects.filter(
+            progress__user=OuterRef('pk'), pending=True, applied=True, available_at__lte=timezone.now(),
+            points__gt=F('previous_points'),
+        )
         self.calendar_profile = Profile.objects.select_related('user', 'streaksummary').filter(
             user__username=kwargs['user'],
-        ).first()
+        ).annotate(streak_pending=Exists(pending), legacy_pending=Exists(legacy)).first()
         if self.calendar_profile is not None and self.calendar_profile.is_unlisted:
             raise Http404
         return super().dispatch(request, *args, **kwargs)
@@ -125,10 +131,8 @@ class UserStreakPage(UserPage):
                        previous_year=year - 1 if year > first_year else None,
                        next_year=year + 1 if year < today.year else None)
         # Only a confirmed improvement awaiting its award is publicly updating.
-        context['pending'] = StreakEvent.objects.filter(
-            progress__user=profile, pending=True, applied=True, available_at__lte=timezone.now(),
-            points__gt=F('previous_points'),
-        ).exists()
+        context['dispatch_best'] = uses_dispatch_best(profile.pk)
+        context['pending'] = getattr(profile, 'streak_pending', False) or getattr(profile, 'legacy_pending', False)
         runs = Paginator(StreakRun.objects.filter(user=profile).order_by('-start'), 5).get_page(self.request.GET.get('page'))
         context['runs_page'] = runs
         context['streak_runs'] = [{'start': run.start, 'end': run.end, 'length': run.length,
@@ -140,7 +144,7 @@ class UserStreakPage(UserPage):
         if selected:
             # Recheck current publication at read time; never expose hidden offline results.
             from judge.utils.streaks import eligible_problems
-            evidence = list(StreakContribution.objects.filter(user=profile, day=selected)
+            evidence = list(StreakContribution.objects.filter(user=profile, day=selected, day_due_at__isnull=True)
                             .order_by('submission_id')[:100])
             visible = {s.pk: s for s in Submission.visible.filter(
                 user=profile, pk__in=[row.submission_id for row in evidence],

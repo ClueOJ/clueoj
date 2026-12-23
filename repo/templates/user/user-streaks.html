@@ -46,8 +46,13 @@
     </section>
     <details class="streak-help">
         <summary><i class="fa fa-info-circle streak-help-icon" aria-hidden="true"></i> {{ _('How streaks work') }}</summary>
+        {% if dispatch_best %}
+        <p>{{ _('For practice submissions or submissions made during a contest, we save your best score when we send the submission for grading. If the first full result improves that score, you earn the submission day in Vietnam time.') }}</p>
+        <p>{{ _('For offline exams, we compare against your best just before you first reveal the results. Late results use the same baseline and reveal day. Cumulative problems combine the best score for each subtask.') }}</p>
+        {% else %}
         <p>{{ _('Earn a streak day when a new submission improves your personal best on a public practice problem, including cumulative subtask scores. Streak days always use Vietnam time.') }}</p>
         <p>{{ _('Practice submissions use their submission date. Offline exams use the first result reveal date and only count if their results still improve your progress when published.') }}</p>
+        {% endif %}
     </details>
     <section class="streak-card" aria-labelledby="streak-calendar-heading">
         <div class="streak-heading">

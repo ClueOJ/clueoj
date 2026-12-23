@@ -145,15 +145,24 @@ def _queue_submission(submission, problem, rejudge, batch_rejudge, judge_id, sto
     updates['batch_scoring'] = {'dispatch_id': str(uuid.uuid4()),
                                 'cumulative_revision': problem.subtask_score_revision}
 
-    current = Submission.objects.filter(pk=submission.pk).values('status', 'batch_scoring').first()
+    # A queued offline submission may already be visible if the user revealed
+    # while waiting for storage. Keep its attempt's policy across that race.
+    fields = ['status', 'batch_scoring']
+    if settings.STREAKS_ENABLED and not (rejudge or batch_rejudge):
+        fields.extend(('offline_entry__pk', 'offline_entry__attempt_problem__attempt__streak_best'))
+    current = Submission.objects.filter(pk=submission.pk).values(*fields).first()
     if current and current['status'] == 'AB' and not (rejudge or batch_rejudge):
         return False
     if (not storage_claimed and current and current['status'] == 'QU' and
             (current['batch_scoring'] or {}).get('dispatch_id')):
         return False
 
+    offline_version = None
+    if current and current.get('offline_entry__pk'):
+        offline_version = bool(current['offline_entry__attempt_problem__attempt__streak_best'])
     updates['batch_scoring']['streak'] = prepare_streak_run(
-        submission, problem, initial=not (rejudge or batch_rejudge) and current is not None and
+        submission, problem, offline_version=offline_version,
+        initial=not (rejudge or batch_rejudge) and current is not None and
         current['status'] in ('QU', 'P') and not (current['batch_scoring'] or {}).get('dispatch_id'))
 
     # This should prevent double rejudge issues by permitting only the judging of
