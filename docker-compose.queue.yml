@@ -1,0 +1,7 @@
+# Optional bridge timing spool. The host directory must be group-readable by the local exporter.
+services:
+  bridged:
+    environment:
+      BRIDGE_TIMING_DB: /run/clue-queue/timing.sqlite3
+    volumes:
+      - /var/lib/clue-queue:/run/clue-queue:rw

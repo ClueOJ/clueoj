@@ -14,6 +14,7 @@ from django.core.exceptions import ValidationError
 from django.utils import timezone
 
 from judge import event_poster as event
+from judge.bridge import queue_timing
 from judge.bridge.base_handler import ZlibPacketHandler, proxy_list
 from judge.bridge.judge_list import DeferredSubmission, InvalidSubmission, retry_in_thread
 from judge.bridge.selection import JudgeSelection, ensure_connection as _ensure_connection
@@ -88,6 +89,7 @@ class JudgeHandler(ZlibPacketHandler):
         self._submission_cache_id = None
         self._submission_cache = {}
         self._dispatch_id = None
+        self._timing = None
         self.capabilities = set()
         self._remote_run = None
         self._remote_preparing = False
@@ -331,13 +333,14 @@ class JudgeHandler(ZlibPacketHandler):
             self.send({'name': 'disconnect'})
 
     def submit(self, id, problem, language, source):
+        assigned = time.monotonic()
         from judge.utils.test_data_lock import locked_problem, require_judging_allowed
         row = Submission.objects.filter(pk=id).values('problem_id', 'status', 'batch_scoring').first()
         if row is None:
             raise InvalidSubmission(id)
         invalid_submission = None
         with locked_problem(row['problem_id']) as current_problem:
-            current = Submission.objects.filter(pk=id).values('status', 'batch_scoring').get()
+            current = Submission.objects.filter(pk=id).values('status', 'batch_scoring', 'date', 'rejudged_date').get()
             expected = self.judges.dispatch_ids.get(id)
             if (current['status'] not in Submission.IN_PROGRESS_GRADING_STATUS or
                     (expected and expected != (current['batch_scoring'] or {}).get('dispatch_id'))):
@@ -354,6 +357,8 @@ class JudgeHandler(ZlibPacketHandler):
             # Availability can change after selection. Read it again under the data lock.
             if not self._can_judge_problem(root.code, id, JudgeSelection((self,))):
                 raise DeferredSubmission(id)
+            self._timing = queue_timing.initial(current, self.name, getattr(self.judges, 'arrivals', {}).get(id),
+                                                assigned)
             try:
                 self._submit(id, root.code, language, source)
             except InvalidSubmission as exc:
@@ -556,6 +561,8 @@ class JudgeHandler(ZlibPacketHandler):
         from judge.utils.test_data_lock import locked_problem
         terminal = packet['name'] in ('grading-end', 'compile-error', 'internal-error', 'submission-terminated',
                                       'problem-data-unavailable')
+        timed = packet['name'] == 'grading-begin' or (terminal and packet['name'] != 'problem-data-unavailable')
+        arrival = time.monotonic() if timed else None
         if getattr(self, '_remote_run', None) and packet.get('dispatch-id') != self._dispatch_id:
             return
         problem_id = Submission.objects.filter(pk=submission_id).values_list('problem_id', flat=True).first()
@@ -567,6 +574,11 @@ class JudgeHandler(ZlibPacketHandler):
                 # Serialize the actual writes with Unlock, including testcase bulk writes.
                 Submission.objects.select_for_update().get(pk=submission_id)
                 if self._current_score_run(packet):
+                    timing = getattr(self, '_timing', None)
+                    if timed and timing is not None and self._working == submission_id:
+                        # Capture this run before release can assign a new one. A rollback discards the hook.
+                        callback = timing.complete if terminal else timing.started
+                        db.transaction.on_commit(lambda: callback(arrival))
                     handler(packet)
                 elif (terminal and self._working == submission_id and
                       (not packet.get('dispatch-id') or packet['dispatch-id'] == self._dispatch_id)):

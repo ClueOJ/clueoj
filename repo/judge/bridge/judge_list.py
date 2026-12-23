@@ -1,4 +1,5 @@
 import logging
+import time
 from collections import namedtuple
 from random import random
 from threading import RLock
@@ -44,6 +45,7 @@ class JudgeList(object):
         self.node_map = {}
         self.submission_map = {}
         self.dispatch_ids = {}
+        self.arrivals = {}
         self.lock = RLock()
 
     def _unassign(self, submission, judge):
@@ -85,6 +87,7 @@ class JudgeList(object):
                             logger.warning('Dropping vanished queued submission %d', id)
                             self._unassign(id, judge)
                             self.dispatch_ids.pop(id, None)
+                            self.arrivals.pop(id, None)
                             self.queue.remove(node)
                             del self.node_map[id]
                             return self._handle_free_judge(judge, max_priority)
@@ -142,7 +145,7 @@ class JudgeList(object):
             self.dispatch_ids.pop(submission, None)
             # A separately requested rejudge may already be queued. Do not replace its token.
             if submission not in self.node_map:
-                self.judge(*request, dispatch_id=dispatch_id)
+                self.judge(*request, dispatch_id=dispatch_id, received=self.arrivals.get(submission))
 
     def update_disable_judge(self, judge_id, is_disabled):
         with self.lock:
@@ -157,6 +160,8 @@ class JudgeList(object):
             sub = judge.get_current_submission()
             if sub is not None:
                 self._unassign(sub, judge)
+                if sub not in self.node_map and sub not in self.submission_map:
+                    self.arrivals.pop(sub, None)
             self.judges.discard(judge)
 
             # Since we reserve a judge for high priority submissions when there are more than one,
@@ -179,6 +184,7 @@ class JudgeList(object):
             del self.submission_map[submission]
             if submission not in self.node_map:
                 self.dispatch_ids.pop(submission, None)
+                self.arrivals.pop(submission, None)
             judge._working = False
             self._handle_free_judge(judge)
             return True
@@ -198,6 +204,7 @@ class JudgeList(object):
                     self.queue.remove(node)
                     del self.node_map[submission]
                     self.dispatch_ids.pop(submission, None)
+                    self.arrivals.pop(submission, None)
                 return False
 
     def abort_problem(self, problem_id):
@@ -214,7 +221,9 @@ class JudgeList(object):
     def check_priority(self, priority):
         return type(priority) is int and 0 <= priority < self.priorities
 
-    def judge(self, id, problem, language, source, judge_id, priority, banned_judges=[], dispatch_id=None):
+    def judge(self, id, problem, language, source, judge_id, priority, banned_judges=[], dispatch_id=None,
+              received=None):
+        received = time.monotonic() if received is None else received
         with self.lock:
             if id in self.node_map:
                 if not dispatch_id or self.dispatch_ids.get(id) == dispatch_id:
@@ -225,12 +234,14 @@ class JudgeList(object):
                     return
                 # A manually requested new run waits for the cancelled worker to release its slot.
                 self.dispatch_ids[id] = dispatch_id
+                self.arrivals[id] = received
                 self.node_map[id] = self.queue.insert(
                     (id, problem, language, source, judge_id, banned_judges), self.priority[priority])
                 return
 
             if dispatch_id:
                 self.dispatch_ids[id] = dispatch_id
+            self.arrivals[id] = received
 
             selection = JudgeSelection(self.judges)
             candidates = []
@@ -274,11 +285,13 @@ class JudgeList(object):
                     logger.warning('Dropping vanished submission %d', id)
                     self._unassign(id, judge)
                     self.dispatch_ids.pop(id, None)
+                    self.arrivals.pop(id, None)
                     return
                 except Exception:
                     logger.exception('Failed to dispatch %d (%s, %s) to %s', id, problem, language, judge.name)
                     self._remove_failed_judge(judge, id)
-                    return self.judge(id, problem, language, source, judge_id, priority, banned_judges, dispatch_id)
+                    return self.judge(id, problem, language, source, judge_id, priority, banned_judges,
+                                      dispatch_id, received)
                 return
 
             self.node_map[id] = self.queue.insert(
