@@ -342,7 +342,7 @@ class StorageSyncTaskTestCase(TestCase):
     @patch('judge.utils.storage_client.get_storage_volumes')
     @patch('judge.utils.storage_client.get_sync_changes')
     def test_sync_catalog_processes_changes(self, mock_get_changes, mock_volumes):
-        from judge.tasks.storage import storage_sync_catalog, _apply_sync_change
+        from judge.tasks.storage import storage_sync_catalog
 
         mock_volumes.return_value = None
         mock_get_changes.return_value = (
@@ -382,7 +382,7 @@ class StorageSyncTaskTestCase(TestCase):
         self.assertEqual(StorageSystemStatus.objects.get(id=1).sync_cursor, 'cur1')
 
     def test_same_generation_restore_access_refreshes_local_idle_clock(self):
-        from judge.tasks.storage import _apply_sync_change
+        from judge.tasks.storage import _apply_sync_page
 
         old_ready_at = timezone.now() - timezone.timedelta(hours=48)
         usage = StorageProblemUsage.objects.create(
@@ -397,7 +397,7 @@ class StorageSyncTaskTestCase(TestCase):
         )
         restored_at = timezone.now() - timezone.timedelta(minutes=2)
 
-        _apply_sync_change({
+        _apply_sync_page([{
             'external_id': str(self.problem.pk),
             'code': self.problem.code,
             'catalog_state': 'present',
@@ -405,9 +405,9 @@ class StorageSyncTaskTestCase(TestCase):
             'r2_status': 'ready',
             'snapshot_generation': 7,
             'last_accessed_at': restored_at.isoformat(),
-            'observed_at': restored_at.isoformat(),
+            'observed_at': old_ready_at.isoformat(),
             'stale': False,
-        })
+        }])
 
         usage.refresh_from_db()
         self.assertEqual(usage.local_ready_at, restored_at)
@@ -481,7 +481,7 @@ class StorageSyncTaskTestCase(TestCase):
     def test_sync_cursor_advances_past_phantom_problem(self, mock_get_changes):
         """A change for a problem that no longer exists in OJ (a phantom) must
         not stall the sync cursor. The page advances and no dead-letter is
-        left open, since the change is silently skipped in _apply_sync_change.
+        left open when the page commits.
         """
         from judge.tasks.storage import storage_sync_catalog
 
@@ -531,6 +531,7 @@ class StorageSyncTaskTestCase(TestCase):
         from judge.tasks.storage import StorageSyncLeaseLost, storage_sync_catalog
 
         mock_volumes.return_value = None
+        letter = StorageSyncDeadLetter.objects.create(change_key='stolen', external_id='999999', reason='missing')
 
         def steal_lease(*args, **kwargs):
             StorageSyncLease.objects.update(
@@ -538,7 +539,7 @@ class StorageSyncTaskTestCase(TestCase):
                 expires_at=timezone.now() + timezone.timedelta(minutes=5),
             )
             return (
-                [{'external_id': str(self.problem.pk), 'code': 'sync_prob', 'logical_bytes': 99}],
+                [{'external_id': '999999'}, {'external_id': str(self.problem.pk), 'logical_bytes': 99}],
                 'cur-stolen',
                 False,
             )
@@ -548,6 +549,9 @@ class StorageSyncTaskTestCase(TestCase):
         with self.assertRaises(StorageSyncLeaseLost):
             storage_sync_catalog.run()
 
+        letter.refresh_from_db()
+        self.assertIsNone(letter.resolved_at)
+        self.assertEqual(StorageSyncLease.objects.get(name='catalog').owner, 'other-worker')
         self.assertFalse(StorageProblemUsage.objects.filter(problem=self.problem).exists())
         self.assertEqual(StorageSystemStatus.objects.get(id=1).sync_cursor, '')
 
@@ -563,7 +567,7 @@ class StorageSyncTaskTestCase(TestCase):
         self.assertEqual(StorageSystemStatus.objects.get(id=1).sync_cursor, '')
 
     def test_apply_delete_event_kind_marks_tombstone(self):
-        from judge.tasks.storage import _apply_sync_change
+        from judge.tasks.storage import _apply_sync_page
 
         StorageProblemUsage.objects.create(
             problem=self.problem,
@@ -574,13 +578,13 @@ class StorageSyncTaskTestCase(TestCase):
             stale=True,
         )
 
-        _apply_sync_change({
+        _apply_sync_page([{
             'event_kind': 'delete',
             'external_id': str(self.problem.pk),
             'code': 'sync_prob',
             'owner_organization_id': self.org.pk,
             'deleted_at': '2024-01-01T00:00:00Z',
-        })
+        }])
 
         usage = StorageProblemUsage.objects.get(problem=self.problem)
         self.assertEqual(usage.catalog_state, 'deleted')
