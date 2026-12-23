@@ -42,8 +42,9 @@ class Command(BaseCommand):
                 for row in rows.iterator():
                     checked += 1
                     info = contest.format.calculate_participation_info(row)
+                    # Only the aggregate is stored as whole seconds. Per-problem times keep fractions.
                     if (row.score, row.cumtime, row.tiebreaker, row.format_data or {}) == (
-                            info.score, info.cumtime, info.tiebreaker, info.format_data):
+                            info.score, int(info.cumtime), info.tiebreaker, info.format_data):
                         continue
                     differences += 1
                     if apply:
