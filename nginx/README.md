@@ -51,3 +51,25 @@ GET and POST on `/status/oj/` and `/stats/data/all/`, with and without trailing
 slashes and query strings. For HTTPS requests, expect 404 with no
 upstream address or upstream status in the access log. Verify that `/status/`
 still lists judges. Keep any existing HTTP-to-HTTPS redirects in place.
+
+## Recursive issue links on the login page
+
+In each ClueOJ virtual host that uses `@uwsgi`, add this include at server
+scope alongside the metadata include. If `location = /accounts/login/` already
+exists, merge the guard into that location. Preserve the host's HTTPS checks,
+rate limits and upstream settings.
+
+```nginx
+include /etc/nginx/conf.d/clueoj-issue-login.inc;
+```
+
+The guard redirects GET and HEAD requests that contain a second nested
+login and ticket link on a listed OJ domain. The fixed destination is
+`/accounts/login/?next=/tickets/new`. Users can enter the issue URL manually.
+POST requests and ordinary login links continue to `@uwsgi`.
+
+Run `python3 nginx/tests/test_issue_login.py` from the repository root on
+a machine with Nginx installed. Run `nginx -t` in the container before
+reloading. Verify that a nested link returns a 302 with no upstream address
+and `Referrer-Policy: no-referrer`, then opens the login page. Also check
+ordinary login and a single report link.
