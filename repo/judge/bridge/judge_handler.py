@@ -14,6 +14,7 @@ from django.core.exceptions import ValidationError
 from django.utils import timezone
 
 from judge import event_poster as event
+from judge.bridge import queue_timing
 from judge.bridge.base_handler import ZlibPacketHandler, proxy_list
 from judge.bridge.judge_list import DeferredSubmission, InvalidSubmission, retry_in_thread
 from judge.bridge.selection import JudgeSelection, ensure_connection as _ensure_connection
@@ -88,6 +89,7 @@ class JudgeHandler(ZlibPacketHandler):
         self._submission_cache_id = None
         self._submission_cache = {}
         self._dispatch_id = None
+        self._timing = None
         self.capabilities = set()
         self._remote_run = None
         self._remote_preparing = False
@@ -331,13 +333,14 @@ class JudgeHandler(ZlibPacketHandler):
             self.send({'name': 'disconnect'})
 
     def submit(self, id, problem, language, source):
+        assigned = time.monotonic()
         from judge.utils.test_data_lock import locked_problem, require_judging_allowed
         row = Submission.objects.filter(pk=id).values('problem_id', 'status', 'batch_scoring').first()
         if row is None:
             raise InvalidSubmission(id)
         invalid_submission = None
         with locked_problem(row['problem_id']) as current_problem:
-            current = Submission.objects.filter(pk=id).values('status', 'batch_scoring').get()
+            current = Submission.objects.filter(pk=id).values('status', 'batch_scoring', 'date', 'rejudged_date').get()
             expected = self.judges.dispatch_ids.get(id)
             if (current['status'] not in Submission.IN_PROGRESS_GRADING_STATUS or
                     (expected and expected != (current['batch_scoring'] or {}).get('dispatch_id'))):
@@ -354,6 +357,8 @@ class JudgeHandler(ZlibPacketHandler):
             # Availability can change after selection. Read it again under the data lock.
             if not self._can_judge_problem(root.code, id, JudgeSelection((self,))):
                 raise DeferredSubmission(id)
+            self._timing = queue_timing.initial(current, self.name, getattr(self.judges, 'arrivals', {}).get(id),
+                                                assigned)
             try:
                 self._submit(id, root.code, language, source)
             except InvalidSubmission as exc:
@@ -440,16 +445,13 @@ class JudgeHandler(ZlibPacketHandler):
         if self.name:
             logger.warning('Judge seems dead: %s: %s', self.name, self._working)
 
-    def on_submission_processing(self, packet):
-        if not self._current_score_run(packet):
-            return
-        _ensure_connection()
-
+    def on_submission_processing(self, packet, ack):
         id = packet['submission-id']
         if getattr(self, '_pending_usage', None) is not None:
             return
-        self._pending_usage = PendingJudgingUsage.for_submission(id)
         if Submission.objects.filter(id=id).update(status='P', judged_on=self.judge):
+            usage = PendingJudgingUsage(ack)
+            db.transaction.on_commit(lambda: setattr(self, '_pending_usage', usage))
             event.post('sub_%s' % Submission.get_id_secret(id), {'type': 'processing'})
             self._post_update_submission(id, 'processing')
             json_log.info(self._make_json_log(packet, action='processing'))
@@ -463,7 +465,7 @@ class JudgeHandler(ZlibPacketHandler):
         record_terminal_update(got, queryset=Submission.objects.filter(status='QU'),
                                status='IE', result='IE', error=None)
 
-    def on_submission_acknowledged(self, packet):
+    def on_submission_acknowledged(self, packet, ack=None):
         if self._working and not self._current_score_run({'submission-id': self._working}):
             return
         if not packet.get('submission-id', None) == self._working:
@@ -476,7 +478,7 @@ class JudgeHandler(ZlibPacketHandler):
         if self._no_response_job:
             self._no_response_job.cancel()
             self._no_response_job = None
-        self.on_submission_processing(packet)
+        self.on_submission_processing(packet, ack)
 
     def on_problem_data_prepared(self, packet):
         run = getattr(self, '_remote_run', None)
@@ -556,6 +558,8 @@ class JudgeHandler(ZlibPacketHandler):
         from judge.utils.test_data_lock import locked_problem
         terminal = packet['name'] in ('grading-end', 'compile-error', 'internal-error', 'submission-terminated',
                                       'problem-data-unavailable')
+        timed = packet['name'] == 'grading-begin' or (terminal and packet['name'] != 'problem-data-unavailable')
+        arrival = time.monotonic() if timed else None
         if getattr(self, '_remote_run', None) and packet.get('dispatch-id') != self._dispatch_id:
             return
         problem_id = Submission.objects.filter(pk=submission_id).values_list('problem_id', flat=True).first()
@@ -565,8 +569,21 @@ class JudgeHandler(ZlibPacketHandler):
             self._packet_transaction = True
             try:
                 # Serialize the actual writes with Unlock, including testcase bulk writes.
-                Submission.objects.select_for_update().get(pk=submission_id)
+                locked = Submission.objects.select_for_update()
+                is_ack = packet['name'] == 'submission-acknowledged'
+                if is_ack:
+                    locked = PendingJudgingUsage.with_owner(locked)
+                row = locked.get(pk=submission_id)
                 if self._current_score_run(packet):
+                    if is_ack:
+                        # Reuse the locked row. Only ACK needs the current problem owner.
+                        handler(packet, row)
+                        return
+                    timing = getattr(self, '_timing', None)
+                    if timed and timing is not None and self._working == submission_id:
+                        # Capture this run before release can assign a new one. A rollback discards the hook.
+                        callback = timing.complete if terminal else timing.started
+                        db.transaction.on_commit(lambda: callback(arrival))
                     handler(packet)
                 elif (terminal and self._working == submission_id and
                       (not packet.get('dispatch-id') or packet['dispatch-id'] == self._dispatch_id)):
@@ -603,13 +620,16 @@ class JudgeHandler(ZlibPacketHandler):
         logger.info('%s: Grading has begun on: %s', self.name, packet['submission-id'])
         if packet['submission-id'] != self._working:
             return
-        if self._pending_usage is not None and not self._pending_usage.begin():
+        usage = self._pending_usage
+        if usage is not None and (usage.started or usage.finished):
             return
         self.batch_id = None
 
         if Submission.objects.filter(id=packet['submission-id']).update(
                 status='G', is_pretested=packet['pretested'], current_testcase=1,
                 batch=False, judged_date=timezone.now()):
+            if usage is not None:
+                db.transaction.on_commit(usage.begin)
             SubmissionTestCase.objects.filter(submission_id=packet['submission-id']).delete()
             Submission.objects.get(pk=packet['submission-id']).batch_results.all().delete()
             event.post('sub_%s' % Submission.get_id_secret(packet['submission-id']), {'type': 'grading-begin'})
@@ -840,8 +860,6 @@ class JudgeHandler(ZlibPacketHandler):
         updates = packet['cases']
         if not updates:
             return
-        if self._pending_usage is not None:
-            self._pending_usage.record(updates)
         max_position = max(map(itemgetter('position'), updates))
 
         if not Submission.objects.filter(id=id).update(current_testcase=max_position + 1):
@@ -911,6 +929,9 @@ class JudgeHandler(ZlibPacketHandler):
             self._post_update_submission(id, state='test-case')
 
         SubmissionTestCase.objects.bulk_create(bulk_test_case_updates)
+        usage = self._pending_usage
+        if usage is not None and usage.attempt_id:
+            db.transaction.on_commit(lambda: usage.record(updates))
 
     def on_malformed(self, packet):
         logger.error('%s: Malformed packet: %s', self.name, packet)

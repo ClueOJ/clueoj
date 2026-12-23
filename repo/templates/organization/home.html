@@ -157,9 +157,6 @@
                             <div>
                                 <a href="{{ url('organization_test_data_usage', organization.slug) }}">{{ _('Test data') }}</a>
                             </div>
-                            <div>
-                                <a href="{{ url('organization_judging_usage', organization.slug) }}">{{ _('Judging resources') }}</a>
-                            </div>
                         {% endif %}
                     {% endif %}
                     {% if perms.judge.change_organization %}

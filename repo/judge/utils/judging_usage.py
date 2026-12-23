@@ -1,48 +1,34 @@
 import math
+from uuid import uuid4
 
 import pytz
 from django.conf import settings
-from django.db import transaction
-from django.db.models import F
 from django.utils import timezone
 
-from judge.models import JudgingUsageDaily, Submission
+from judge.bridge import usage_spool
 from judge.utils.problem_organization import problem_organization
 
 
-def accounting_timezone():
-    return pytz.timezone(getattr(settings, 'JUDGING_USAGE_TIME_ZONE', settings.DEFAULT_USER_TIME_ZONE))
-
-
-def valid_seconds(value):
-    value = float(value or 0)
-    return value if math.isfinite(value) and value >= 0 else 0
-
-
 class PendingJudgingUsage:
-    """Small in-memory accumulator, discarded if the bridge process crashes."""
+    """One acknowledged attempt. The duplicate grading-begin guard also protects testcase results."""
 
-    def __init__(self, organization_key, organization_name, usage_date, is_rejudge=False):
-        self.organization_key = organization_key
-        self.organization_name = organization_name
-        self.usage_date = usage_date
-        self.is_rejudge = is_rejudge
-        self.seconds = 0
+    @staticmethod
+    def with_owner(queryset):
+        if not usage_spool.ENABLED:
+            return queryset
+        return queryset.annotate(usage_owner=problem_organization('problem_id'))
+
+    def __init__(self, ack):
+        self.started = self.finished = False
         self.last_position = 0
-        self.started = False
-        self.finished = False
-
-    @classmethod
-    def for_submission(cls, submission_id):
-        row = Submission.objects.annotate(
-            organization_id=problem_organization('problem_id'),
-            organization_name=problem_organization('problem_id', 'organization__name'),
-        ).values(
-            'organization_id', 'organization_name', 'rejudged_date',
-        ).get(pk=submission_id)
-        return cls(row['organization_id'] or 0, row['organization_name'] or '',
-                   timezone.localtime(timezone.now(), accounting_timezone()).date(),
-                   row['rejudged_date'] is not None)
+        self.seconds = 0
+        self.attempt_id = None
+        if usage_spool.ENABLED:
+            zone = pytz.timezone(getattr(settings, 'JUDGING_USAGE_TIME_ZONE', settings.DEFAULT_USER_TIME_ZONE))
+            self.usage_date = timezone.localtime(timezone.now(), zone).date()
+            self.organization_key = ack.usage_owner or 0
+            self.is_rejudge = ack.rejudged_date is not None
+            self.attempt_id = uuid4().hex
 
     def begin(self):
         if self.started or self.finished:
@@ -51,28 +37,21 @@ class PendingJudgingUsage:
         return True
 
     def record(self, cases):
-        if not self.started or self.finished:
+        if not self.attempt_id or not self.started or self.finished:
             return
-        # Judge packets arrive in test-position order over TCP. A high-water mark
-        # avoids retaining a per-test dictionary and ignores replayed positions.
+        # TCP preserves packet order. Ignore positions already counted in an earlier packet.
         for case in sorted(cases, key=lambda case: case['position']):
             if case['position'] > self.last_position:
-                self.seconds += valid_seconds(case['time'])
+                value = float(case['time'] or 0)
+                if math.isfinite(value) and value >= 0:
+                    self.seconds += value
                 self.last_position = case['position']
 
     def finish(self):
+        # Terminal and retry handlers call this after commit. Disconnect can finish a partial run.
         if self.finished:
             return
-        # No retry on uncertain DB failure: usage statistics must not block grading.
         self.finished = True
-        with transaction.atomic():
-            daily, created = JudgingUsageDaily.objects.get_or_create(
-                organization_key=self.organization_key, usage_date=self.usage_date,
-                defaults={'organization_name': self.organization_name, 'seconds': self.seconds,
-                          'attempts': 1, 'rejudges': int(self.is_rejudge)},
-            )
-            if not created:
-                JudgingUsageDaily.objects.filter(pk=daily.pk).update(
-                    seconds=F('seconds') + self.seconds, attempts=F('attempts') + 1,
-                    rejudges=F('rejudges') + int(self.is_rejudge),
-                )
+        if self.attempt_id:
+            usage_spool.emit((self.attempt_id, self.usage_date.isoformat(), self.organization_key,
+                              'rejudge' if self.is_rejudge else 'normal', round(self.seconds * 1000000)))

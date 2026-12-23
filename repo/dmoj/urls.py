@@ -15,7 +15,7 @@ from martor.views import markdown_search_user
 
 from judge.feed import AtomBlogFeed, AtomCommentFeed, AtomProblemFeed, BlogFeed, CommentFeed, ProblemFeed
 from judge.sitemap import sitemaps
-from judge.views import TitledTemplateView, api, blog, comment, contests, exams, judging_usage, language, license, \
+from judge.views import TitledTemplateView, api, blog, comment, contests, exams, language, license, \
     mailgun, organization, preview, problem, problem_manage, ranked_submission, register, resolver, status, \
     storage_admin, submission, tasks, ticket, two_factor, user, widgets
 from judge.views import batch_submit, conservative, exam_offline, import_users, invocations, notification, \
@@ -335,7 +335,6 @@ urlpatterns = [
              name='organization_temporary_extension'),
         path('/kick', organization.KickUserWidgetView.as_view(), name='organization_user_kick'),
         path('/problems/', organization.ProblemListOrganization.as_view(), name='problem_list_organization'),
-        path('/judging-usage/', judging_usage.judging_usage, name='organization_judging_usage'),
         path('/test-data/', problem_test_data_usage.TestDataUsage.as_view(), name='organization_test_data_usage'),
         path('/storage/', problem_test_data_usage.TestDataUsage.as_view(), name='organization_storage'),
         path('/contests/', organization.ContestListOrganization.as_view(), name='contest_list_organization'),
@@ -380,7 +379,6 @@ urlpatterns = [
         ])),
         path('import-users/', import_users.index, name='import_users'),
     ])),
-    path('status/judging-usage/', judging_usage.judging_usage, name='status_judging_usage'),
     path('status/storage/', storage_admin.StorageAdminOverview.as_view(), name='status_storage'),
     path('status/test-data/', problem_test_data_usage.TestDataUsage.as_view(), name='status_test_data_usage'),
     path('status/storage/orgs/', problem_test_data_usage.TestDataUsage.as_view(), name='status_storage_orgs'),

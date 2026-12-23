@@ -6500,7 +6500,7 @@ msgstr ""
 msgid "Runtime Info"
 msgstr ""
 
-#: templates/contest/ranking.html:475 templates/stats/judging-usage.html:69
+#: templates/contest/ranking.html:475
 msgid "Apply"
 msgstr ""
 
