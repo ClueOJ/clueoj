@@ -1,6 +1,7 @@
 import errno
 import os
 from typing import Optional
+from uuid import uuid4
 
 from django.conf import settings
 from django.contrib.flatpages.models import FlatPage
@@ -16,10 +17,11 @@ from registration.signals import user_registered
 
 from judge.caching import NAVIGATION_BAR_CACHE_KEY, finished_submission
 from judge.models import BlogPost, Comment, Contest, ContestAnnouncement, ContestSubmission, EFFECTIVE_MATH_ENGINES, \
-    ExamScoreMilestone, ExamTag, ExamTagProblemPoint, Judge, Language, License, MiscConfig, NavigationBar, \
-    Organization, Problem, ProblemData, Profile, Submission, WebAuthnCredential
+    ExamCategory, ExamScoreMilestone, ExamTag, ExamTagProblemPoint, Judge, Language, License, MiscConfig, \
+    NavigationBar, Organization, Problem, ProblemData, Profile, Submission, WebAuthnCredential
 from judge.tasks import on_new_comment, rebuild_exam_progress_for_exam, rebuild_exams_snapshots, \
     sync_exam_progress_for_user_problem
+from judge.utils.exams import pending_snapshot_key
 from judge.views.register import RegistrationView
 
 
@@ -51,9 +53,18 @@ def unlink_if_exists(file):
 
 def queue_exams_snapshot_rebuild():
     def _enqueue():
-        # Every committed event gets a task. Coalescing behind a TTL key could
-        # lose edits made during a build; serialized builders make duplicates safe.
-        result = rebuild_exams_snapshots.apply_async(countdown=2)
+        # Only coalesce commits until the worker starts reading. The timeout
+        # is a fallback for a lost task, not the length of the batch.
+        key = pending_snapshot_key()
+        revision = uuid4().hex
+        if not cache.add(key, revision, timeout=60):
+            return
+        try:
+            result = rebuild_exams_snapshots.apply_async(kwargs={'revision': revision}, countdown=2)
+        except Exception:
+            if cache.get(key) == revision:
+                cache.delete(key)
+            raise
         cache.set('exams:snapshot:last_task', result.id, 86400)
 
     transaction.on_commit(_enqueue)
@@ -90,13 +101,14 @@ def problem_update(sender, instance, **kwargs):
     if hasattr(instance, '_updating_stats_only'):
         return
     old_code = getattr(instance, '_organization_rename_old_code', None)
+    snapshot_changed = instance.__dict__.pop('_exam_snapshot_changed', True)
     if old_code is not None:
-        transaction.on_commit(lambda: invalidate_problem(instance, old_code))
+        transaction.on_commit(lambda: invalidate_problem(instance, old_code, snapshot_changed))
     else:
-        invalidate_problem(instance)
+        invalidate_problem(instance, snapshot_changed=snapshot_changed)
 
 
-def invalidate_problem(instance, old_code=None):
+def invalidate_problem(instance, old_code=None, snapshot_changed=True):
     related_problem_ids = set(getattr(instance, '_mirror_cache_related_ids', set()) or set())
     related_problem_ids.add(instance.id)
 
@@ -145,8 +157,10 @@ def invalidate_problem(instance, old_code=None):
             cached_pdf_filename = get_pdf_path('%s.%s.pdf' % (old_code, lang))
             if cached_pdf_filename is not None:
                 unlink_if_exists(cached_pdf_filename)
-    queue_exams_snapshot_rebuild()
-    for exam_tag_id in _exam_tag_ids_for_problem(instance.id):
+    exam_tag_ids = _exam_tag_ids_for_problem(instance.id)
+    if exam_tag_ids and snapshot_changed:
+        queue_exams_snapshot_rebuild()
+    for exam_tag_id in exam_tag_ids:
         queue_exam_progress_rebuild(exam_tag_id)
 
 
@@ -161,10 +175,11 @@ def problem_pre_delete(sender, instance, **kwargs):
 
 @receiver(post_delete, sender=Problem)
 def problem_delete(sender, instance, **kwargs):
-    queue_exams_snapshot_rebuild()
     from judge.utils.storage_client import notify_problem_deleted_on_commit
     notify_problem_deleted_on_commit(instance)
     exam_tag_ids = set(getattr(instance, '_exam_tag_ids_before_delete', set()))
+    if exam_tag_ids:
+        queue_exams_snapshot_rebuild()
     for exam_tag_id in exam_tag_ids:
         queue_exam_progress_rebuild(exam_tag_id)
 
@@ -247,12 +262,28 @@ def contest_update(sender, instance, **kwargs):
 
 @receiver(post_save, sender=ExamTag)
 def exam_tag_update(sender, instance, **kwargs):
+    fields = kwargs.get('update_fields')
+    if fields == {'milestone_source_note'}:
+        return
+    if not instance.is_public and (kwargs['created'] or (fields and 'is_public' not in fields)):
+        return
     queue_exams_snapshot_rebuild()
 
 
 @receiver(post_delete, sender=ExamTag)
 def exam_tag_delete(sender, instance, **kwargs):
-    queue_exams_snapshot_rebuild()
+    if instance.is_public:
+        queue_exams_snapshot_rebuild()
+
+
+@receiver(post_save, sender=ExamCategory)
+@receiver(pre_delete, sender=ExamCategory)
+def exam_category_changed(sender, instance, **kwargs):
+    # SET_NULL on delete does not fire post_save on the affected exams.
+    if kwargs.get('created') or (kwargs.get('update_fields') and 'name' not in kwargs['update_fields']):
+        return
+    if ExamTag.objects.filter(category_id=instance.pk, is_public=True).exists():
+        queue_exams_snapshot_rebuild()
 
 
 @receiver(post_save, sender=License)
@@ -433,6 +464,8 @@ def problem_exam_tags_update(sender, instance, action, reverse, pk_set, **kwargs
         return
 
     if action not in ('post_add', 'post_remove', 'post_clear'):
+        return
+    if action == 'post_add' and not pk_set:
         return
 
     exam_tag_ids = set()

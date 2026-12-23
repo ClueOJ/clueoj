@@ -135,6 +135,8 @@ class ProblemTestcaseResultAccess:
 
 
 class Problem(models.Model):
+    EXAM_SNAPSHOT_FIELDS = frozenset(('code', 'name', 'source'))
+
     SUBMISSION_SOURCE_ACCESS = (
         (SubmissionSourceAccess.FOLLOW, _('Follow global setting')),
         (SubmissionSourceAccess.ALWAYS, _('Always visible')),
@@ -764,6 +766,10 @@ class Problem(models.Model):
                 kwargs['update_fields'] = {
                     name for name in fields if not name.startswith('subtask_score_') and name != 'is_locked'
                 }
+                # Reuse the locked row. A full form save often writes every
+                # field even when only the problem statement changed.
+                if not hasattr(self, '_updating_stats_only'):
+                    self._exam_snapshot_changed = self._changes_exam_snapshot(current, kwargs['update_fields'])
                 if self.mirror_of_id != current.mirror_of_id:
                     kwargs['update_fields'].update({'mirror_of', 'mirror_root'})
                 if (self.mirror_of_id != current.mirror_of_id or
@@ -776,6 +782,16 @@ class Problem(models.Model):
                         return self._save(*args, **kwargs)
                 return self._save(*args, **kwargs)
         return self._save(*args, **kwargs)
+
+    def _changes_exam_snapshot(self, current, fields):
+        public = self.is_public if 'is_public' in fields else current.is_public
+        org_private = (self.is_organization_private if 'is_organization_private' in fields
+                       else current.is_organization_private)
+        visible = public and not org_private
+        if visible != (current.is_public and not current.is_organization_private):
+            return True
+        return visible and any(getattr(self, field) != getattr(current, field)
+                               for field in self.EXAM_SNAPSHOT_FIELDS.intersection(fields))
 
     def _save(self, *args, **kwargs):
         from judge.utils.subtask_scoring import validate_problem_edit
