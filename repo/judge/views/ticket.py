@@ -22,7 +22,7 @@ from judge import event_poster as event
 from judge.models import GeneralIssue, Problem, Profile, Ticket, TicketMessage
 from judge.tasks import on_new_ticket, on_new_ticket_message
 from judge.utils.diggpaginator import DiggPaginator
-from judge.utils.tickets import filter_visible_tickets, own_ticket_filter
+from judge.utils.tickets import ISSUE_URL_LIMIT, clean_issue_ticket_path, filter_visible_tickets, own_ticket_filter
 from judge.utils.views import SingleObjectFormView, TitleMixin, paginate_query_context
 from judge.views.problem import ProblemMixin
 from judge.widgets import HeavyPreviewPageDownWidget
@@ -34,7 +34,7 @@ ticket_widget = (forms.Textarea() if HeavyPreviewPageDownWidget is None else
 
 class TicketForm(forms.Form):
     title = forms.CharField(max_length=100, label=gettext_lazy('Ticket title'))
-    issue_url = forms.URLField(max_length=200, required=False)
+    issue_url = forms.URLField(max_length=ISSUE_URL_LIMIT, required=False)
     body = forms.CharField(widget=ticket_widget)
 
     def __init__(self, request, issue_url=None, *args, **kwargs):
@@ -90,6 +90,18 @@ class NewTicketView(LoginRequiredMixin, SingleObjectFormView):
 class NewIssueTicketView(LoginRequiredMixin, TitleMixin, FormView):
     form_class = TicketForm
     template_name = 'ticket/new_issue.html'
+
+    def dispatch(self, request, *args, **kwargs):
+        # Strip stale nested links before LoginRequiredMixin embeds the entire query in next.
+        if request.method in ('GET', 'HEAD'):
+            path = request.get_full_path()
+            clean = clean_issue_ticket_path(request, path)
+            if clean != path:
+                response = HttpResponseRedirect(clean)
+                response['Cache-Control'] = 'private, no-store'
+                response['Referrer-Policy'] = 'no-referrer'
+                return response
+        return super().dispatch(request, *args, **kwargs)
 
     def get_form_kwargs(self):
         kwargs = super(NewIssueTicketView, self).get_form_kwargs()

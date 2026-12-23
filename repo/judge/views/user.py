@@ -43,6 +43,7 @@ from judge.utils.infinite_paginator import InfinitePaginationMixin
 from judge.utils.problems import contest_completed_ids, user_completed_ids
 from judge.utils.pwned import PwnedPasswordsValidator
 from judge.utils.ranker import ranker
+from judge.utils.tickets import clean_issue_ticket_path
 from judge.utils.unicode import utf8text
 from judge.utils.views import DiggPaginatorMixin, QueryStringSortMixin, SingleObjectFormView, TitleMixin, \
     add_file_response, generic_message
@@ -166,6 +167,10 @@ class CustomLoginView(LoginView):
     extra_context = {'title': gettext_lazy('Login')}
     authentication_form = CustomAuthenticationForm
     redirect_authenticated_user = True
+
+    def get_redirect_url(self):
+        # Keep Django's host and scheme checks before handling old ticket links.
+        return clean_issue_ticket_path(self.request, super().get_redirect_url())
 
     def form_valid(self, form):
         password = form.cleaned_data['password']

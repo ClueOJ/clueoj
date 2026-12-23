@@ -9,6 +9,7 @@ from django.utils.functional import SimpleLazyObject, new_method_proxy
 from judge import event_poster as event
 from judge.caching import NAVIGATION_BAR_CACHE_KEY
 from judge.utils.caniuse import CanIUse, SUPPORT
+from judge.utils.tickets import report_issue_url
 from .models import NavigationBar, Profile
 
 
@@ -101,6 +102,7 @@ def general_info(request):
         'nav_tab': FixedSimpleLazyObject(partial(__nav_tab, request.path, nav_bar)),
         'nav_bar': nav_bar,
         'LOGIN_RETURN_PATH': '' if path.startswith('/accounts/') else path,
+        'report_issue_url': report_issue_url,
         'perms': PermWrapper(request.user),
         'HAS_WEBAUTHN': bool(settings.WEBAUTHN_RP_ID),
     }
