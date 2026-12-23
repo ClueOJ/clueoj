@@ -1,5 +1,59 @@
 # Practice streaks: immutable achievements
 
+## Dispatch best (opt-in, migration 0293)
+
+For practice submissions or submissions made during a contest, the OJ freezes
+the user's best when it reserves the first grading request. The first full
+result must strictly improve that snapshot. Two requests sent at 40 can both
+qualify with 90 and 60, independently of completion order. Each uses the
+submission date in Vietnam. Only one day is awarded per user and date.
+Rejudging can affect a future snapshot but cannot grant or revoke a day.
+
+The baseline includes visible full results on the same problem, including
+active contests with public results. Actual pretests and withheld scores are
+excluded. Normal problems use the highest points. Cumulative problems use
+component maxima from complete, validated vectors in the same revision.
+Compare both scaled totals at three decimal places. Incompatible scoring
+changes invalidate an in-flight comparison. Regular OJ totals and access
+to contest submission details retain their existing publication rules.
+
+An offline exam saves each initial result until first reveal. Reveal excludes
+the whole attempt before reading the OJ baseline. Each problem combines its
+ready results in submission ID order. Outstanding results continue from
+that aggregate in completion order using the original reveal date and no
+further baseline reads. Failed and cancelled runs are pruned by the worker.
+
+The score transaction consumes the snapshot and persists only improvements
+as unique StreakContribution rows. A non-null day_due_at schedules projection.
+The worker serializes by user, merges adjacent runs and clears day_due_at in
+one transaction. A failed projection can retry after 30 seconds. It does not
+need the source submission to survive. Legacy events still drain separately.
+
+### Local rehearsal and staged rollout
+
+1. Apply the additive migration before starting the compatible web, bridge,
+   external judge and worker code. Keep STREAKS_BEST_ENABLED false initially.
+   Do not rerun initialize_streaks or reconstruct historical days.
+2. Resolve P1.5 before activation. Run `manage.py prepare_streak_best --user 42`
+   for a profile ID, repeat the option for a cohort, or use `--all`. The dry
+   run checks public contest flags, in-flight judging and unresolved events.
+3. Back up and verify restoration. Pause admission, judging, reveals and
+   workers for the cutover. Repeat the check with `--apply` to transfer original
+   offline snapshots and mark their old events as handed off atomically.
+   Already confirmed awards continue to drain. Resolve blocking users before
+   including them in the cohort. The command never enables the feature.
+4. Set STREAKS_BEST_ENABLED=true and STREAKS_BEST_USERS to the same comma-separated
+   profile IDs on all processes. An empty list enables every user. Resume
+   traffic. Monitor pending contributions, pending legacy events, offline
+   waiting rows, database lock waits and dispatch latency by submission count.
+5. If a check fails, stop expanding and keep the compatible reader and worker
+   for tagged submissions and attempts. Before sending new work back through
+   the old ledger, reconcile affected scores and cumulative vectors under
+   maintenance. Simply disabling the flag would reuse stale progress. Keep all
+   legacy tables and the original calendar epoch.
+
+## Legacy rules and initialization
+
 Everyone starts with current and record streaks of zero at the explicit cutover.
 Historical scores seed progress baselines; historical submissions never earn days.
 A new submission earns a day when its **initial full result** strictly improves

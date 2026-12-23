@@ -28,8 +28,8 @@ from judge.models import (Language, Problem, Submission, SubmissionBatchResult, 
 from judge.models.tests.util import (CommonDataMixin, create_problem, create_contest, create_contest_participation,
                                      create_user)
 from judge.tasks.streaks import drain_streak_work
-from judge.utils.streaks import (prepare_streak_run, record_completion, process_event, public_summary,
-                                public_summary_map, leaderboard_annotations, score_decimal,
+from judge.utils.streaks import (consume_best_snapshot, prepare_streak_run, record_completion, process_event,
+                                public_summary, public_summary_map, leaderboard_annotations, score_decimal,
                                 streak_day, STREAK_TIMEZONE_NAME, publish_offline_streaks)
 from judge.views.streaks import _calendar_cache, build_calendar
 
@@ -72,8 +72,9 @@ class AchievementMixin:
                 SubmissionBatchResult(submission=sub, batch=item['batch'], scoring_type=item['mode'],
                                       points=value, total=item['total']) for item, value in zip(groups, vector)])
         with transaction.atomic():
+            snapshot = consume_best_snapshot(sub)
             sub.save()
-            record_completion(sub)
+            record_completion(sub, snapshot=snapshot)
         return sub
 
     def earn(self, score, day=0, **kwargs):
@@ -95,7 +96,7 @@ class AchievementMixin:
             subtask_score_revision=revision, points=maximum, subtask_score_config=self.problem.subtask_score_config)
 
 
-@override_settings(STREAKS_ENABLED=True, ALLOWED_HOSTS=['localhost', 'testserver'])
+@override_settings(STREAKS_ENABLED=True, STREAKS_BEST_ENABLED=False, ALLOWED_HOSTS=['localhost', 'testserver'])
 class StreakTests(AchievementMixin, CommonDataMixin, TestCase):
     def test_everyone_starts_zero_without_backfill(self):
         self.assertEqual(public_summary(self.profile)['current'], 0)
@@ -1042,7 +1043,7 @@ class StreakTests(AchievementMixin, CommonDataMixin, TestCase):
             call_command('backfill_streaks', stdout=io.StringIO())
 
 
-@override_settings(STREAKS_ENABLED=True, ALLOWED_HOSTS=['localhost', 'testserver'])
+@override_settings(STREAKS_ENABLED=True, STREAKS_BEST_ENABLED=False, ALLOWED_HOSTS=['localhost', 'testserver'])
 class OfflineStreakRevealTests(AchievementMixin, CommonDataMixin, TestCase):
     def start_offline(self, problems=None):
         from judge.utils.exam_offline import start_attempt
@@ -1299,7 +1300,7 @@ class OfflineStreakRevealTests(AchievementMixin, CommonDataMixin, TestCase):
         self.assertIsNone(public_summary(self.profile))
 
 
-@override_settings(STREAKS_ENABLED=True)
+@override_settings(STREAKS_ENABLED=True, STREAKS_BEST_ENABLED=False)
 class StreakConcurrencyTests(TransactionTestCase):
     fixtures = ['language_all.json']
 

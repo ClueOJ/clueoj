@@ -40,15 +40,20 @@ def reveal_attempt(user_id, attempt_id):
             raise ValidationError('Hãy kết thúc phiên trước khi xem kết quả.')
         if attempt.revealed_at:
             return attempt
-        attempt.revealed_at = timezone.now()
-        attempt.save(update_fields=['revealed_at'])
         # Materialize stable IDs from the ended attempt. MariaDB can report
         # "Record has changed" for a self-join UPDATE that waited on grading.
         submission_ids = list(ExamOfflineSubmission.objects.filter(
             attempt_problem__attempt=attempt).values_list('submission_id', flat=True))
+        if attempt.streak_best:
+            from judge.utils.streak_best import reveal
+            reveal(attempt, submission_ids)
+        else:
+            attempt.revealed_at = timezone.now()
+        attempt.save(update_fields=['revealed_at'])
         Submission.objects.filter(pk__in=submission_ids).update(offline_hidden=False)
-        from judge.utils.streaks import publish_offline_streaks
-        publish_offline_streaks(attempt)
+        if not attempt.streak_best:
+            from judge.utils.streaks import publish_offline_streaks
+            publish_offline_streaks(attempt)
         from django.core.cache import cache
         from judge.tasks.exam_offline import refresh_offline_progress
         def published():
@@ -108,7 +113,9 @@ def start_attempt(user_id, exam_id, day_number=1):
         if any(not row.problem.is_accessible_by(profile.user) or row.problem.has_external_problem for row in configs):
             raise ValidationError('Thi offline yêu cầu mọi bài có quyền truy cập và dùng bộ chấm trên ClueOJ.')
         now = timezone.now()
+        from judge.utils.streaks import uses_dispatch_best
         attempt = ExamOfflineAttempt.objects.create(user=profile, active_user=profile, exam=exam,
+                    streak_best=uses_dispatch_best(user_id),
                     exam_name=exam.name, day_number=day_number, started_at=now, deadline=now + timedelta(minutes=exam.duration_minutes))
         ExamOfflineAttemptProblem.objects.bulk_create([
             ExamOfflineAttemptProblem(attempt=attempt, problem=row.problem, points=row.points,

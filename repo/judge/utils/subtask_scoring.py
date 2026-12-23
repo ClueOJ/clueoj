@@ -163,15 +163,22 @@ def cumulative_result_vector(submission, groups):
     """Validate one full result using the same rules for scores and achievements."""
     if scoring_dataset(submission) != 'full':
         return None
-    results = list(submission.batch_results.all())
-    if not groups or {row.batch for row in results} != set(groups):
-        return None
-    for row in results:
-        if (not isfinite(row.points) or not isfinite(row.total) or row.total < 0 or
-                not isclose(row.total, groups[row.batch]['total'], rel_tol=1e-8, abs_tol=1e-8) or row.points < 0 or
-                (row.points > row.total and not has_full_score(row.points, row.total))):
+    rows = ((row.batch, row.points, row.total) for row in submission.batch_results.all())
+    return validated_batch_vector(rows, groups)
+
+
+def validated_batch_vector(rows, groups):
+    """Validate an entire submission before using any of its subtask scores."""
+    vector = {}
+    for batch, points, total in rows:
+        if (batch not in groups or not isfinite(points) or not isfinite(total) or total < 0 or
+                not isclose(total, groups[batch]['total'], rel_tol=1e-8, abs_tol=1e-8) or points < 0 or
+                (points > total and not has_full_score(points, total))):
             return None
-    return {row.batch: min(row.points, row.total) for row in results}
+        vector[batch] = min(points, total)
+    if not groups or len(vector) != len(groups):
+        return None
+    return vector
 
 
 def cumulative_vector_points(vector, groups, maximum):

@@ -801,6 +801,10 @@ CELERY_BEAT_SCHEDULE.setdefault('expire-notifications', {
 
 # Enable after migration 0251 and the explicit initialize_streaks cutover.
 STREAKS_ENABLED = globals().get('STREAKS_ENABLED', os.environ.get('STREAKS_ENABLED', 'false').lower() == 'true')
+STREAKS_BEST_ENABLED = globals().get(
+    'STREAKS_BEST_ENABLED', os.environ.get('STREAKS_BEST_ENABLED', 'false').lower() == 'true')
+STREAKS_BEST_USERS = globals().get('STREAKS_BEST_USERS', frozenset(
+    int(pk) for pk in os.environ.get('STREAKS_BEST_USERS', '').split(',') if pk.strip()))
 STREAKS_BATCH_SIZE = int(os.environ.get('STREAKS_BATCH_SIZE', '50'))
 STREAKS_WORK_SECONDS = int(os.environ.get('STREAKS_WORK_SECONDS', '10'))
 if STREAKS_ENABLED:
