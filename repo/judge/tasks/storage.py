@@ -1,6 +1,8 @@
 import logging
 import uuid
+from collections import Counter, defaultdict
 from datetime import timedelta
+from time import monotonic
 
 from celery import shared_task
 from django.conf import settings
@@ -17,11 +19,17 @@ logger = logging.getLogger('judge.tasks.storage')
 
 SYNC_LEASE_NAME = 'catalog'
 SYNC_LOCK_TTL = 300  # 5 minutes
-SYNC_DEADLETTER_RETRIES = 3
 SYNC_MAX_PAGES = 100
+SYNC_CREATE_BATCH_SIZE = 250
+SYNC_UPDATE_BATCH_SIZE = 100
 USAGE_SAMPLE_RETENTION_DAYS = 365
 EVICTION_LEASE_NAME = 'local-eviction'
 EVICTION_LOCK_TTL = 900
+
+_PROJECTION_FIELDS = tuple(
+    field for field in StorageProblemUsage._meta.concrete_fields
+    if not field.primary_key and field.attname != 'updated_at'
+)
 
 
 class StorageSyncLeaseLost(RuntimeError):
@@ -36,10 +44,14 @@ class StorageSyncUnavailable(RuntimeError):
     pass
 
 
+class StorageSyncProjectionChanged(RuntimeError):
+    """A projection disappeared between discovery and locking. Retry from the committed cursor."""
+
+
 @shared_task(
     bind=True,
     name='storage_sync_catalog',
-    autoretry_for=(StorageSyncLeaseLost, StorageSyncUnavailable),
+    autoretry_for=(StorageSyncLeaseLost, StorageSyncUnavailable, StorageSyncProjectionChanged),
     retry_backoff=True,
     retry_jitter=True,
     max_retries=3,
@@ -50,7 +62,8 @@ def storage_sync_catalog(self):
     Uses a durable DB lease so only one sync runs at a time. Cursor is committed
     inside the same DB transaction as the projection batch, after all changes are applied.
     """
-    if not getattr(settings, 'STORAGE_PLATFORM_ENABLED', False) or not getattr(settings, 'STORAGE_CATALOG_SYNC_ENABLED', False):
+    if not (getattr(settings, 'STORAGE_PLATFORM_ENABLED', False) and
+            getattr(settings, 'STORAGE_CATALOG_SYNC_ENABLED', False)):
         # Registered in the beat schedule by default; no-op unless the
         # deployment enables the storage platform and catalog sync.
         return
@@ -64,50 +77,49 @@ def storage_sync_catalog(self):
         cursor = status.sync_cursor or None
         until = timezone.now().isoformat()
         total_processed = 0
+        counts = Counter()
+        fetch_seconds = apply_seconds = 0.0
         pages = 0
         while pages < SYNC_MAX_PAGES:
             if not _renew_sync_lease(owner):
                 raise StorageSyncLeaseLost('storage sync lease lost before fetch')
+            started = monotonic()
             changes, next_cursor, has_more = storage_client.get_sync_changes(cursor=cursor, limit=500, until=until)
+            fetch_seconds += monotonic() - started
             if changes is None:
                 logger.warning('storage_sync_catalog: failed to fetch changes')
                 storage_mark_stale()
                 raise StorageSyncUnavailable('storage changes endpoint unavailable')
-            if not changes:
-                if next_cursor and next_cursor != cursor:
-                    with transaction.atomic():
-                        _assert_sync_lease_owner(owner)
-                        status = StorageSystemStatus.objects.select_for_update().get(id=1)
-                        status.sync_cursor = next_cursor
-                        status.service_health = 'healthy'
-                        status.synced_at = timezone.now()
-                        status.save(update_fields=['sync_cursor', 'service_health', 'synced_at', 'updated_at'])
-                break
-            if _has_retryable_missing_problem(changes):
-                logger.info('storage_sync_catalog: retrying later for missing local problem')
-                return
-            if not next_cursor and has_more:
-                raise StorageSyncMalformedChange('storage changes page has has_more without next_cursor')
-            if next_cursor == cursor and has_more:
+            if has_more and (not next_cursor or next_cursor == cursor):
                 raise StorageSyncMalformedChange('storage changes cursor did not advance')
+            if not changes and (not next_cursor or next_cursor == cursor):
+                break
+            started = monotonic()
             with transaction.atomic():
-                _assert_sync_lease_owner(owner)
+                lease = _assert_sync_lease_owner(owner)
                 status = StorageSystemStatus.objects.select_for_update().get(id=1)
-                for change in changes:
-                    _apply_sync_change(change)
+                counts.update(_apply_sync_page(changes))
+                if lease.is_expired:
+                    raise StorageSyncLeaseLost('storage sync lease expired while applying page')
                 if next_cursor:
                     status.sync_cursor = next_cursor
                     status.service_health = 'healthy'
                     status.synced_at = timezone.now()
                     status.save(update_fields=['sync_cursor', 'service_health', 'synced_at', 'updated_at'])
                     cursor = next_cursor
+            apply_seconds += monotonic() - started
             total_processed += len(changes)
             pages += 1
-            if not has_more or not next_cursor:
+            if not changes or not has_more:
                 break
         else:
             logger.info('storage_sync_catalog: page budget reached, continuing next run')
-        logger.info('storage_sync_catalog: processed %d changes', total_processed)
+        logger.info(
+            'storage_sync_catalog: processed %d changes, pages=%d created=%d updated=%d unchanged=%d '
+            'missing=%d resolved=%d fetch_s=%.3f apply_s=%.3f',
+            total_processed, pages, counts['created'], counts['updated'], counts['unchanged'],
+            counts['missing'], counts['resolved'], fetch_seconds, apply_seconds,
+        )
         _rebuild_organization_usage()
         _prune_usage_samples()
         _update_system_status()
@@ -149,55 +161,131 @@ def _renew_sync_lease(owner, name=SYNC_LEASE_NAME, ttl=SYNC_LOCK_TTL):
 
 def _assert_sync_lease_owner(owner):
     lease = StorageSyncLease.objects.select_for_update().filter(name=SYNC_LEASE_NAME).first()
-    if lease is None or lease.owner != owner or lease.expires_at <= timezone.now():
+    if lease is None or lease.owner != owner or lease.is_expired:
         raise StorageSyncLeaseLost('storage sync lease lost')
+    return lease
 
 
 def _release_sync_lease(owner, name=SYNC_LEASE_NAME):
     StorageSyncLease.objects.filter(name=name, owner=owner).delete()
 
 
-def _apply_sync_change(change):
-    """Upsert a single sync change into StorageProblemUsage."""
-    _validate_change(change)
-    external_id = str(change.get('external_id') or change.get('problem_pk') or '')
-    if not external_id or not _is_local_problem_id(external_id):
-        return
-    try:
-        problem = Problem.objects.get(pk=external_id)
-    except Problem.DoesNotExist:
-        return
-    _resolve_deadletter_for_problem(external_id)
+def _lock_page_usage(problem_ids):
+    # Submission admission also locks Problem. Discover existing projections without
+    # locking their parents, then lock only the parents we may need for inserts.
+    problems = Problem.objects.filter(pk__in=problem_ids).order_by('pk').values_list('pk', 'storage_usage__pk')
+    existing = set()
+    missing = []
+    for pk, usage_pk in problems:
+        if usage_pk is None:
+            missing.append(pk)
+        else:
+            existing.add(pk)
+    live = existing.union(
+        Problem.objects.select_for_update().filter(pk__in=missing).order_by('pk').values_list('pk', flat=True),
+    )
+    # Re-read even the prospective inserts. Another writer may have supplied a row
+    # since discovery. Lock in PK order before comparing with the incoming state.
+    rows = StorageProblemUsage.objects.select_for_update().filter(pk__in=live).order_by('pk')
+    usage_by_id = {row.pk: row for row in rows}
+    if not existing.issubset(usage_by_id):
+        raise StorageSyncProjectionChanged('storage projection disappeared while locking page')
+    return live, usage_by_id
 
+
+def _apply_sync_page(changes):
+    """Apply one ordered page inside the lease and cursor transaction."""
+    events = []
+    external_ids = set()
+    for change in changes:
+        _validate_change(change)
+        external_id = str(change.get('external_id') or change.get('problem_pk'))
+        if _is_local_problem_id(external_id):
+            events.append((int(external_id), change))
+            external_ids.add(external_id)
+    if not events:
+        return {}
+
+    problem_ids = {pk for pk, _ in events}
+    live, usage_by_id = _lock_page_usage(problem_ids)
+    original = {
+        pk: {field.attname: getattr(usage, field.attname) for field in _PROJECTION_FIELDS}
+        for pk, usage in usage_by_id.items()
+    }
+    for pk, change in events:
+        if pk not in live:
+            continue
+        is_new = pk not in usage_by_id
+        if is_new:
+            usage_by_id[pk] = StorageProblemUsage(problem_id=pk)
+        usage = usage_by_id[pk]
+        _apply_sync_change(usage, change, created=is_new)
+        # A repeated ID must see the typed values a DB round trip would have
+        # returned. In particular the storage service sends owner IDs as text.
+        for field in _PROJECTION_FIELDS:
+            value = getattr(usage, field.attname)
+            if value is None and not field.null:
+                raise StorageSyncMalformedChange('null value for required field %s' % field.attname)
+            setattr(usage, field.attname, field.to_python(value))
+
+    created, updated = _write_usage_changes(usage_by_id, original)
+    # Numeric IDs absent from OJ are old tombstones/orphans. They must not
+    # block the cursor, but their old errors should close only on page commit.
+    pending = StorageSyncDeadLetter.objects.filter(external_id__in=external_ids, resolved_at__isnull=True)
+    resolved = pending.update(resolved_at=timezone.now()) if pending.exists() else 0
+    return {
+        'created': created, 'updated': updated, 'unchanged': len(live) - created - updated,
+        'missing': len(problem_ids) - len(live), 'resolved': resolved,
+    }
+
+
+def _write_usage_changes(usage_by_id, original):
+    inserts = []
+    updates = defaultdict(list)
+    now = timezone.now()
+    for pk, usage in usage_by_id.items():
+        if pk not in original:
+            inserts.append(usage)
+            continue
+        changed = tuple(name for name, old in original[pk].items() if getattr(usage, name) != old)
+        if changed:
+            # bulk_update and update bypass auto_now. Leave unchanged rows alone.
+            usage.updated_at = now
+            updates[changed].append(usage)
+
+    if inserts:
+        StorageProblemUsage.objects.bulk_create(inserts, batch_size=SYNC_CREATE_BATCH_SIZE)
+    for changed, rows in updates.items():
+        fields = (*changed, 'updated_at')
+        values = {name: getattr(rows[0], name) for name in fields}
+        if all(getattr(row, name) == values[name] for row in rows[1:] for name in changed):
+            # A common case after an outage is clearing stale on the whole page.
+            StorageProblemUsage.objects.filter(pk__in=[row.pk for row in rows]).update(**values)
+        else:
+            StorageProblemUsage.objects.bulk_update(rows, fields, batch_size=SYNC_UPDATE_BATCH_SIZE)
+    return len(inserts), sum(map(len, updates.values()))
+
+
+def _apply_sync_change(usage, change, *, created):
+    """Advance the in-memory projection for one event, including partial tombstones."""
     event_type = (change.get('event_kind') or change.get('event_type') or change.get('type') or '').lower()
-    usage, created = StorageProblemUsage.objects.get_or_create(problem=problem)
-    if event_type in ('delete', 'deleted', 'tombstone'):
-        usage.catalog_state = 'deleted'
-        usage.code = change.get('code', usage.code)
-        usage.owner_organization_id = _first_present(
-            change, ('owner_organization_id', 'owner_organization'), usage.owner_organization_id,
-        )
-        usage.is_manually_managed = change.get('is_manually_managed', usage.is_manually_managed)
-        usage.mirror_of_external_id = _first_present(
-            change, ('mirror_of_external_id', 'mirror_of'), usage.mirror_of_external_id,
-        )
-        usage.mirror_root_external_id = _first_present(
-            change, ('mirror_root_external_id', 'mirror_root'), usage.mirror_root_external_id,
-        )
-        usage.deleted_at = _parse_dt(change.get('deleted_at')) or timezone.now()
-        usage.downloadable = False
-        usage.stale = False
-        usage.save()
-        return
     usage.code = change.get('code', usage.code)
     usage.owner_organization_id = _first_present(
         change, ('owner_organization_id', 'owner_organization'), usage.owner_organization_id,
     )
-    usage.is_manually_managed = change.get('is_manually_managed', usage.is_manually_managed if not created else False)
-    usage.mirror_of_external_id = _first_present(change, ('mirror_of_external_id', 'mirror_of'), usage.mirror_of_external_id)
+    usage.is_manually_managed = change.get('is_manually_managed', usage.is_manually_managed)
+    usage.mirror_of_external_id = _first_present(
+        change, ('mirror_of_external_id', 'mirror_of'), usage.mirror_of_external_id,
+    )
     usage.mirror_root_external_id = _first_present(
         change, ('mirror_root_external_id', 'mirror_root'), usage.mirror_root_external_id,
     )
+    if event_type in ('delete', 'deleted', 'tombstone'):
+        usage.catalog_state = 'deleted'
+        usage.deleted_at = _parse_dt(change.get('deleted_at')) or timezone.now()
+        usage.downloadable = False
+        usage.stale = False
+        return
     usage.catalog_state = change.get('catalog_state', 'present')
     usage.logical_bytes = change.get('logical_bytes', 0)
     usage.allocated_bytes = change.get('allocated_bytes', 0)
@@ -209,6 +297,8 @@ def _apply_sync_change(change):
     previous_generation = usage.snapshot_generation
     next_local_status = change.get('local_status', 'present')
     next_generation = change.get('snapshot_generation')
+    if next_generation is not None:
+        next_generation = int(next_generation)
     usage.local_status = next_local_status
     usage.r2_status = _normalize_r2_status(change.get('r2_status', 'none'))
     usage.snapshot_generation = next_generation
@@ -239,7 +329,6 @@ def _apply_sync_change(change):
     else:
         usage.local_ready_at = None
     usage.stale = change.get('stale', False)
-    usage.save()
 
 
 def _first_present(mapping, keys, default=None):
@@ -254,8 +343,13 @@ def _validate_change(change):
         raise StorageSyncMalformedChange('storage change must be an object')
     if not (change.get('external_id') or change.get('problem_pk')):
         raise StorageSyncMalformedChange('storage change missing external_id/problem_pk')
-    if 'schema_version' in change and int(change['schema_version']) != storage_client.expected_schema_version():
-        raise StorageSyncMalformedChange('storage change schema version mismatch')
+    if 'schema_version' in change:
+        try:
+            version = int(change['schema_version'])
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise StorageSyncMalformedChange('invalid storage schema version') from exc
+        if version != storage_client.expected_schema_version():
+            raise StorageSyncMalformedChange('storage change schema version mismatch')
 
 
 def _normalize_r2_status(value):
@@ -281,45 +375,6 @@ def _parse_dt(value):
         return None
 
 
-def _change_key(change, external_id):
-    return str(
-        change.get('change_id') or
-        change.get('id') or
-        change.get('cursor') or
-        '%s:%s:%s' % (
-            external_id,
-            change.get('event_kind') or change.get('event_type') or change.get('type') or 'change',
-            change.get('observed_at') or '',
-        )
-    )
-
-
-def _has_retryable_missing_problem(changes):
-    """Detect changes for problems absent from OJ and clear stale dead-letters.
-
-    A change whose ``external_id`` is a local problem pk that no longer exists
-    in ClueOJ is a *phantom*: the problem was deleted from OJ but the storage
-    catalog still tracks it (a tombstone or an orphan). Phantoms never come
-    back, so the previous behavior — blocking the whole sync page to retry —
-    stalled the cursor forever behind real changes for live problems (e.g. a
-    restore that needed to flip ``local_status`` back to ``present``).
-
-    Now phantoms are non-fatal: resolve any prior dead-letter so it stops
-    counting as retryable, and let the page advance. ``_apply_sync_change``
-    already skips changes for problems that do not exist locally, and the
-    storage reconcile re-emits a change if the problem is later claimed by
-    OJ, so skipping is safe and never endangers R2 data.
-    """
-    for change in changes:
-        external_id = str(change.get('external_id') or change.get('problem_pk') or '')
-        if not external_id or not _is_local_problem_id(external_id):
-            continue
-        if Problem.objects.filter(pk=external_id).exists():
-            continue
-        _resolve_deadletter_for_problem(external_id)
-    return False
-
-
 def _is_local_problem_id(value):
     try:
         normalized = str(value).strip()
@@ -327,12 +382,6 @@ def _is_local_problem_id(value):
     except (TypeError, ValueError):
         return False
     return normalized == str(parsed) and 0 < parsed <= 2147483647
-
-
-def _resolve_deadletter_for_problem(external_id):
-    StorageSyncDeadLetter.objects.filter(external_id=str(external_id), resolved_at__isnull=True).update(
-        resolved_at=timezone.now(),
-    )
 
 
 def _rebuild_organization_usage():
