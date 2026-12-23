@@ -214,16 +214,15 @@ def _send_submission(submission, rejudge, batch_rejudge, judge_id, dispatch_id=N
         from judge.external_judge import schedule_external_submission
         return schedule_external_submission(submission, rejudge=rejudge, batch_rejudge=batch_rejudge)
 
-    banned_judges = []
     contest_submission = getattr(submission, 'contest', None)
-    if contest_submission is not None:
-        banned_judges = list(contest_submission.participation.submission_banned_judges.values_list('name', flat=True))
-
-    judge_problem_code = submission.problem.code
-
-    if submission.problem.mirror_of_id is not None:
-        # Use the root problem's code for the judge
-        judge_problem_code = submission.problem.mirror_of.code
+    banned_judges = list(submission.banned_judges.values_list('name', flat=True))
+    judge_problem_code = (submission.problem.mirror_of or submission.problem).code
+    if banned_judges and submission.status == 'P':
+        # Storage claimed this run, but a ban may leave it waiting for a judge.
+        # Release the claim before sending so we cannot overwrite a judge's ACK.
+        if not pending.filter(status='P').update(status='QU', judged_on=None):
+            return False
+        submission.status = 'QU'
 
     if hasattr(submission, 'invocation_item'):
         priority = DEFAULT_PRIORITY

@@ -117,8 +117,47 @@ class RemoteRestoreAdmissionTests(TestCase):
         dispatch.assert_called_once()
         self.assertTrue(dispatch.call_args.kwargs['storage_claimed'])
 
+    def test_restore_for_archived_mirror_only_if_ban_leaves_local_as_sole_option(self):
+        Judge.objects.filter(pk__in=(self.local.pk, self.remote.pk)).update(online=True, supports_remote_data=True)
+        self.local.runtimes.add(self.language)
+        self.remote.runtimes.add(self.language)
+        self.root.banned_judges.add(self.remote)
+        with patch('judge.utils.storage_client.ensure_problem_ready', return_value={'ready': True}) as restore:
+            self.submission(self.mirror).judge()
+        restore.assert_called_once()
+        self.assertEqual(restore.call_args.args[0], self.root.pk)
+
+        self.root.banned_judges.add(self.local)
+        self.assert_no_restore(self.submission(self.mirror))
+        self.root.banned_judges.remove(self.local)
+        other = Judge.objects.create(name='other-remote', online=True, is_remote=True, supports_remote_data=True)
+        other.runtimes.add(self.language)
+        self.assert_no_restore(self.submission(self.mirror))
+
     def test_explicit_local_keeps_restore_behavior(self):
         self.assert_legacy_restore(judge_id=self.local.name)
+
+    @override_settings(REMOTE_JUDGING_ENABLED=False)
+    def test_deferred_rejudge_does_not_reuse_previous_dispatch_token(self):
+        submission = self.submission(status='D')
+        submission.batch_scoring = {'dispatch_id': 'previous'}
+        submission.save(update_fields=['batch_scoring'])
+        self.root.banned_judges.add(self.remote)
+        ready = [{'state': 'restoring'}, {'ready': True}]
+        reply = {'name': 'submission-received', 'submission-id': submission.pk}
+        with patch('judge.utils.storage_client.ensure_problem_ready', side_effect=ready), \
+                patch('judge.tasks.storage.storage_retry_judge_submission.apply_async'), \
+                patch('judge.judgeapi.judge_request', return_value=reply) as send:
+            with self.captureOnCommitCallbacks(execute=True):
+                submission.judge(rejudge=True)
+            submission.refresh_from_db()
+            self.assertEqual(submission.status, 'QU')
+            send.assert_not_called()
+            with self.captureOnCommitCallbacks(execute=True):
+                submission.judge(rejudge=True, ensure_ready_attempt=1)
+        send.assert_called_once()
+        self.assertNotEqual(send.call_args.args[0]['dispatch-id'], 'previous')
+        self.assertEqual(send.call_args.args[0]['banned-judges'], [self.remote.name])
 
     @override_settings(REMOTE_JUDGING_ENABLED=False)
     def test_remote_disabled_keeps_restore_behavior(self):

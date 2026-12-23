@@ -21,6 +21,9 @@
     <script>
         django.jQuery(function ($) {
             $('.submissions-link').appendTo('div#bottombar').show();
+            $('#id_mirror_of').on('change', function () {
+                $('.field-banned_judges').toggle(!$(this).val());
+            }).triggerHandler('change');
         });
     </script>
 {% endblock extrahead %}

@@ -4,7 +4,7 @@ from django import forms
 from django.contrib import admin, messages
 from django.db import transaction
 from django.forms import ModelForm
-from django.urls import reverse_lazy
+from django.urls import reverse, reverse_lazy
 from django.utils import timezone
 from django.utils.html import format_html
 from django.utils.translation import gettext, gettext_lazy as _, ngettext
@@ -43,6 +43,8 @@ class ProblemForm(ModelForm):
         self.fields['suggester'].widget.can_add_related = False
         self.fields['testers'].widget.can_add_related = False
         self.fields['banned_users'].widget.can_add_related = False
+        if 'banned_judges' in self.fields:
+            self.fields['banned_judges'].widget.can_add_related = False
         self.fields['change_message'].widget.attrs.update({
             'placeholder': gettext('Describe the changes you made (optional)'),
         })
@@ -52,6 +54,13 @@ class ProblemForm(ModelForm):
         validate_mirror_source_for_target(self.user, source, target_problem=self.instance)
         return source
 
+    def clean(self):
+        data = super().clean()
+        if data.get('mirror_of'):
+            # Do not reapply the old selection after converting a root to a mirror.
+            data.pop('banned_judges', None)
+        return data
+
     class Meta:
         widgets = {
             'authors': AdminHeavySelect2MultipleWidget(data_view='profile_select2', attrs={'style': 'width: 100%'}),
@@ -60,6 +69,7 @@ class ProblemForm(ModelForm):
             'testers': AdminHeavySelect2MultipleWidget(data_view='profile_select2', attrs={'style': 'width: 100%'}),
             'banned_users': AdminHeavySelect2MultipleWidget(data_view='profile_select2',
                                                             attrs={'style': 'width: 100%'}),
+            'banned_judges': AdminSelect2MultipleWidget(attrs={'style': 'width: 100%'}),
             'organizations': AdminHeavySelect2MultipleWidget(data_view='organization_select2',
                                                              attrs={'style': 'width: 100%'}),
             'mirror_of': AdminHeavySelect2Widget(data_view='problem_select2', attrs={'style': 'width: 100%'}),
@@ -212,7 +222,12 @@ class ProblemAdmin(NoBatchDeleteMixin, VersionAdmin):
     def get_fieldsets(self, request, obj=None):
         fieldsets = super(ProblemAdmin, self).get_fieldsets(request, obj)
         if request.user.is_superuser:
-            return fieldsets
+            field = 'inherited_banned_judges' if obj and obj.is_mirror else 'banned_judges'
+            return tuple(
+                (name, {**options, 'fields': (*options['fields'], field)})
+                if 'banned_users' in options['fields'] else (name, options)
+                for name, options in fieldsets
+            )
 
         return tuple(
             (
@@ -239,6 +254,8 @@ class ProblemAdmin(NoBatchDeleteMixin, VersionAdmin):
 
     def get_readonly_fields(self, request, obj=None):
         fields = self.readonly_fields
+        if obj and obj.is_mirror:
+            fields += ('inherited_banned_judges',)
         if obj and obj.subtask_tests_locked:
             fields += ('code', 'points', 'partial', 'time_limit', 'memory_limit',
                        'is_organization_private', 'is_manually_managed', 'mirror_of')
@@ -254,6 +271,13 @@ class ProblemAdmin(NoBatchDeleteMixin, VersionAdmin):
                 fields += ('description',)
         fields += ('mirror_root',)
         return fields
+
+    @admin.display(description=_('Banned judges'))
+    def inherited_banned_judges(self, obj):
+        names = ', '.join(obj.banned_judges_for().values_list('name', flat=True)) or gettext('None')
+        link = format_html('<a href="{}">{}</a>', reverse('admin:judge_problem_change', args=[obj.mirror_of_id]),
+                           obj.mirror_of.code)
+        return format_html(gettext('{judges} (inherited from {root})'), judges=names, root=link)
 
     def show_authors(self, obj):
         return ', '.join(map(attrgetter('user.username'), obj.authors.all()))

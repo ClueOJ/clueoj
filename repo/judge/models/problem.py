@@ -228,6 +228,11 @@ class Problem(models.Model):
                                     "Doesn't have the magic ability to auto-publish due to backward compatibility."))
     banned_users = models.ManyToManyField(Profile, verbose_name=_('personae non gratae'), blank=True,
                                           help_text=_('Bans the selected users from submitting to this problem.'))
+    banned_judges = models.ManyToManyField(
+        'judge.Judge', related_name='banned_problems', verbose_name=_('Banned judges'), blank=True,
+        help_text=_('These judges cannot grade this problem or its mirrors. '
+                    'Mirrors inherit the root problem’s list.'),
+    )
     license = models.ForeignKey(License, null=True, blank=True, on_delete=SET_NULL,
                                 help_text=_('The license under which this problem is published.'))
     og_image = models.CharField(verbose_name=_('OpenGraph image'), max_length=150, blank=True)
@@ -553,8 +558,21 @@ class Problem(models.Model):
     def usable_common_names(self):
         return set(self.usable_languages.values_list('common_name', flat=True))
 
-    @cached_property
+    def banned_judges_for(self, participation=None):
+        judge_ids = Problem.banned_judges.through.objects.filter(
+            problem_id=self.mirror_of_id or self.pk,
+        ).values('judge_id')
+        bans = Q(pk__in=judge_ids)
+        if participation is not None:
+            bans |= Q(pk__in=participation.submission_banned_judges)
+        return Judge.objects.filter(bans)
+
+    @property
     def available_judges(self):
+        return self._compatible_judges.exclude(pk__in=self.banned_judges_for())
+
+    @cached_property
+    def _compatible_judges(self):
         from judge.utils.remote_data import remote_manifest_for_problem
 
         target = self.mirror_root if self.is_mirror and self.mirror_root_id else self
@@ -567,7 +585,9 @@ class Problem(models.Model):
 
     @property
     def usable_languages(self):
-        langs = self.allowed_languages.filter(judges__in=self.available_judges).distinct()
+        # Bans affect dispatch only. A submission can wait in QU even when all
+        # judges supporting its language are banned.
+        langs = self.allowed_languages.filter(judges__in=self._compatible_judges).distinct()
         if not langs:
             # No online judge is explicitly assigned to this problem. If it
             # has an R2 READY snapshot the data can be restored on demand to
@@ -772,6 +792,9 @@ class Problem(models.Model):
                     self._exam_snapshot_changed = self._changes_exam_snapshot(current, kwargs['update_fields'])
                 if self.mirror_of_id != current.mirror_of_id:
                     kwargs['update_fields'].update({'mirror_of', 'mirror_root'})
+                    if self.mirror_of_id:
+                        # A former root must not regain private bans if later detached.
+                        self.banned_judges.clear()
                 if (self.mirror_of_id != current.mirror_of_id or
                         ('is_manually_managed' in kwargs['update_fields'] and
                          self.is_manually_managed != current.is_manually_managed)):

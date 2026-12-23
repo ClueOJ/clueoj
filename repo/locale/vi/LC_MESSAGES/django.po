@@ -1511,6 +1511,18 @@ msgstr "Cấm những người dùng đã chọn tham gia kỳ thi này."
 msgid "Banned judges"
 msgstr "Cấm máy chấm"
 
+#: judge/models/problem.py
+msgid "These judges cannot grade this problem or its mirrors. Mirrors inherit the root problem’s list."
+msgstr "Các máy đã chọn không được chấm bài này và các bản mirror. Bài mirror dùng danh sách của bài gốc."
+
+#: judge/admin/problem.py
+msgid "{judges} (inherited from {root})"
+msgstr "{judges} (kế thừa từ bài gốc {root})"
+
+#: judge/signals.py
+msgid "Judge bans can only be set on the root problem."
+msgstr "Chỉ được cấm máy chấm trên bài gốc."
+
 #: judge/models/contest.py:162
 msgid "Bans the selected judges from judging this contest."
 msgstr "Các máy chấm không được phép chấm kỳ thi này"

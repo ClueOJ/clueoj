@@ -149,6 +149,8 @@ class JudgeHandler(ZlibPacketHandler):
             json_log.warning(self._make_json_log(action='auth', judge=id, info='judge authenticated but is blocked'))
             return False
 
+        # Use the same spelling as the ban lists even on case-insensitive databases.
+        self.name = judge.name
         return True
 
     @db.transaction.atomic
@@ -209,7 +211,6 @@ class JudgeHandler(ZlibPacketHandler):
         self._problems = packet['problems']
         self.problems = dict(self._problems)
         self.executors = packet['executors']
-        self.name = packet['id']
         self.capabilities = set(packet.get('capabilities', []))
 
         self.send({'name': 'handshake-success'})
