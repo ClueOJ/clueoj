@@ -249,11 +249,13 @@ class BatchScoringTests(CommonDataMixin, TestCase):
 
     def test_legacy_ioi_reconciliation_uses_saved_batches_without_rejudging(self):
         self.contest.format_name = 'ioi16'
-        self.contest.save(update_fields=['format_name'])
+        self.contest.format_config = {'cumtime': True}
+        self.contest.save(update_fields=['format_name', 'format_config'])
         self.participation.refresh_from_db()
         self.add_batch(20)
         self.add_batch(80)
         sub = self.submission([[(5, 10), (10, 10)], [(20, 40), (40, 40)]])
+        Submission.objects.filter(pk=sub.pk).update(date=self.participation.start + timedelta(seconds=55.75))
         self.cp.hidden_subtasks = '2'
         self.cp.save()
         self.participation.recompute_results()
@@ -269,6 +271,8 @@ class BatchScoringTests(CommonDataMixin, TestCase):
             call_command('check_public_contest_scores', '--apply', '--contest', self.contest.key, stdout=output)
             self.participation.refresh_from_db()
             self.assertEqual(self.participation.score, 100)
+            self.assertEqual(self.participation.cumtime, 55)
+            self.assertEqual(self.participation.format_data[str(self.cp.pk)]['time'], 55.75)
             call_command('check_public_contest_scores', '--apply', stdout=output)
             self.assertIn('Applied: 1 checked, 0 differing', output.getvalue())
             judge.assert_not_called()
