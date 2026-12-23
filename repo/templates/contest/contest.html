@@ -197,8 +197,8 @@
 
     {% set in_contest = contest.is_in_contest(request.user) %}
     {% set can_edit = contest.is_editable_by(request.user) %}
-    {% set is_silent = contest.offline_mode and not can_edit %}
-    {% set hidden_subtasks = contest.has_hidden_subtasks and not can_edit %}
+    {% set is_silent = contest.effective_offline_mode and not can_edit %}
+    {% set hidden_subtasks = contest.effective_hidden_subtasks and not can_edit %}
 
     {% if in_contest or contest.ended or request.user.is_superuser or is_editor or is_tester %}
         <div class="contest-problems">

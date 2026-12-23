@@ -25,6 +25,7 @@ from judge.models.profile import Organization, Profile
 from judge.models.runtime import Judge
 from judge.models.submission import Submission
 from judge.ratings import rate_contest
+from judge.utils.contest_results import check_result_settings, public_links
 from judge.utils.unicode import utf8bytes
 
 __all__ = ['Contest', 'ContestTag', 'ContestAnnouncement', 'ContestJudgingPriority', 'ContestParticipation', 'ContestProblem',
@@ -234,6 +235,10 @@ class Contest(models.Model):
 
     def refresh_from_db(self, using=None, fields=None):
         super().refresh_from_db(using=using, fields=fields)
+        self.__dict__.pop('has_public_problem', None)
+        if fields is None or {'format_name', 'format_config'}.intersection(fields):
+            self.__dict__.pop('format_class', None)
+            self.__dict__.pop('format', None)
         if fields is None or 'key' in fields:
             self._saved_key = self.__dict__.get('key')
 
@@ -250,6 +255,18 @@ class Contest(models.Model):
         if fields is None or 'key' in fields:
             self._saved_key = self.__dict__.get('key')
         return result
+
+    @cached_property
+    def has_public_problem(self):
+        return bool(self.pk) and public_links().filter(contest_id=self.pk).exists()
+
+    @property
+    def effective_offline_mode(self):
+        return self.offline_mode and not self.has_public_problem
+
+    @property
+    def effective_hidden_subtasks(self):
+        return self.has_hidden_subtasks and not self.has_public_problem
 
     @cached_property
     def format_class(self):
@@ -332,18 +349,18 @@ class Contest(models.Model):
     def can_see_conservative_ranking(self, user, public_link=False):
         if self.conservative_state == 'OFF':
             return False
-        if public_link and (not self.show_scoreboard or self.offline_mode):
+        if public_link and (not self.show_scoreboard or self.effective_offline_mode):
             return False
         if self.conservative_visibility == self.CONSERVATIVE_HIDDEN:
             return self.is_conservative_organizer(user)
         if self.conservative_visibility == self.CONSERVATIVE_OWN:
             return self.is_conservative_organizer(user) or (
-                not public_link and not self.offline_mode and self.can_join and user.is_authenticated
+                not public_link and not self.effective_offline_mode and self.can_join and user.is_authenticated
                 and self.users.filter(user=user.profile, virtual__gte=ContestParticipation.LIVE).exists()
             )
         if public_link:
             return True
-        return self.can_see_own_scoreboard(user) and (not self.offline_mode or self.is_editable_by(user))
+        return self.can_see_own_scoreboard(user) and (not self.effective_offline_mode or self.is_editable_by(user))
 
     def can_see_full_conservative_ranking(self, user):
         if self.conservative_visibility != self.CONSERVATIVE_VISIBLE:
@@ -818,8 +835,18 @@ class ContestProblem(models.Model):
                 'problem': _('Tổ chức đang sử dụng gói miễn phí, không thể sử dụng tính năng này'),
             })
 
+    @transaction.atomic
     def save(self, *args, **kwargs):
         self.full_clean()
+        fields = kwargs.get('update_fields')
+        if fields is None or {'contest', 'contest_id', 'problem', 'problem_id'}.intersection(fields):
+            # Formsets validate their final set together. Also guard direct writes
+            # and use the saved parent flags, not a possibly stale related object.
+            public = Problem.objects.select_for_update().values_list('is_public', flat=True).get(pk=self.problem_id)
+            if public:
+                parent = Contest.objects.select_for_update().only('offline_mode', 'has_hidden_subtasks').get(
+                    pk=self.contest_id)
+                check_result_settings(parent, True)
         return super(ContestProblem, self).save(*args, **kwargs)
 
     class Meta:

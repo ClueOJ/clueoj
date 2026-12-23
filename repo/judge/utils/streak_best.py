@@ -11,6 +11,7 @@ from django.utils import timezone
 from judge.models import (Contest, ExamOfflineAttemptProblem, ExamOfflineSubmission, Problem, StreakContribution,
                           StreakEpoch, Submission)
 from judge.utils.batch_scoring import scoring_dataset
+from judge.utils.contest_results import unrestricted_results
 from judge.utils.streaks import (eligible_problems, enabled, progress_generation, score_decimal, streak_day)
 from judge.utils.subtask_scoring import cumulative_result_vector, cumulative_vector_points, validated_batch_vector
 
@@ -26,8 +27,7 @@ def _vector(vector):
 def score_rows(user_id, exclude_ids):
     return (Submission.visible.filter(user_id=user_id, status='D', points__isnull=False)
             .filter(Q(is_pretested=False) | Q(batch_scoring__pretests=[]))
-            .filter(Q(contest_object_id=None) | Q(contest_object__offline_mode=False,
-                                                 contest_object__has_hidden_subtasks=False))
+            .filter(unrestricted_results(submission=True))
             .exclude(pk__in=exclude_ids).order_by())
 
 
@@ -80,8 +80,7 @@ def compare(problem, best, result):
 def _eligible_epoch(submission, problem):
     epoch = StreakEpoch.objects.filter(pk=1, submission_id__lt=submission.pk, started_at__lte=submission.date)
     if submission.contest_object_id:
-        epoch = epoch.filter(Exists(Contest.objects.filter(
-            pk=submission.contest_object_id, offline_mode=False, has_hidden_subtasks=False)))
+        epoch = epoch.filter(Exists(Contest.objects.filter(unrestricted_results(), pk=submission.contest_object_id)))
     # Both producers have the current Problem row under lock already.
     if not problem.is_public or problem.is_organization_private:
         return epoch.none()

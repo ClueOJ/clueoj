@@ -1,8 +1,8 @@
 {% from "streak-flame.html" import streak_flame %}
 {% set hide_offline_result = submission.offline_hidden and submission.user_id == profile_id %}
 {% set can_view, can_edit = submission_layout(submission, profile_id, request.user, completed_problem_ids, editable_problem_ids, tester_problem_ids) %}
-{% set is_silent = hide_offline_result or (submission.contest_object.offline_mode and not can_edit) %}
-{% set hidden_subtasks = submission.contest_object.has_hidden_subtasks and not can_edit %}
+{% set is_silent = hide_offline_result or (submission.contest_object.effective_offline_mode and not can_edit) %}
+{% set hidden_subtasks = submission.contest_object.effective_hidden_subtasks and not can_edit %}
 
 <div class="sub-result {% if is_silent or hidden_subtasks %}blue-result{% else %}{{ submission.result_class }}{% endif %}">
     <div class="score">

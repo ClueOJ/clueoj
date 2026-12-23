@@ -306,6 +306,7 @@ class ConservativeTests(CommonDataMixin, TestCase):
     def test_freeze_hidden_subtasks_and_visibility(self):
         sub, cs = self.submit()
         self.build()
+        Problem.objects.filter(pk=self.problem.pk).update(is_public=False)
         Contest.objects.filter(pk=self.contest.pk).update(has_hidden_subtasks=True)
         self.cp.hidden_subtasks = '2'
         with self.captureOnCommitCallbacks(execute=False):
@@ -313,6 +314,11 @@ class ConservativeTests(CommonDataMixin, TestCase):
         cache.clear()
         url = reverse('contest_conservative', args=[self.contest.key])
         self.assertContains(self.client.get(url), '>70<', html=False)
+        # A legacy contest becoming public must ignore the warm, masked table.
+        Problem.objects.filter(pk=self.problem.pk).update(is_public=True)
+        self.assertContains(self.client.get(url), '>100<', html=False)
+        self.assertNotContains(self.client.get(url), '>70<', html=False)
+        Problem.objects.filter(pk=self.problem.pk).update(is_public=False)
         Contest.objects.filter(pk=self.contest.pk).update(frozen_last_minutes=30, end_time=timezone.now())
         cache.clear()
         self.assertNotContains(self.client.get(url), reverse('submission_status', args=[sub.pk]))
@@ -620,6 +626,7 @@ class ConservativeTests(CommonDataMixin, TestCase):
     def test_hidden_preview_is_available_to_authors_before_start_and_in_offline_mode(self):
         self.submit()
         self.build()
+        Problem.objects.filter(pk=self.problem.pk).update(is_public=False)
         author = self.users['normal']
         self.contest.authors.add(author.profile)
         Contest.objects.filter(pk=self.contest.pk).update(conservative_visibility=Contest.CONSERVATIVE_HIDDEN,
@@ -635,6 +642,8 @@ class ConservativeTests(CommonDataMixin, TestCase):
         url = reverse('contest_conservative', args=[self.contest.key])
         Contest.objects.filter(pk=self.contest.pk).update(offline_mode=True)
         self.client.force_login(self.users['normal'])
+        self.assertContains(self.client.get(url+'?raw'), 'id="ranking-table"')
+        Problem.objects.filter(pk=self.problem.pk).update(is_public=False)
         self.assertNotContains(self.client.get(url+'?raw'), 'id="ranking-table"')
         Contest.objects.filter(pk=self.contest.pk).update(offline_mode=False, is_private=True)
         self.client.logout()

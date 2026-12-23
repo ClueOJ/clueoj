@@ -30,6 +30,7 @@
         {% csrf_token %}
         {% if form.errors %}
             <div id="form-errors">
+                {{ form.non_field_errors() }}
                 {{ form.key.errors }}
             </div>
         {% endif %}

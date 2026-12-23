@@ -31,6 +31,7 @@ from judge.utils.lazy import memo_lazy
 from judge.utils.problem_data import get_problem_testcases_data
 from judge.utils.problems import get_result_data, user_completed_ids, user_editable_ids, user_tester_ids
 from judge.utils.raw_sql import join_sql_subquery, use_straight_join
+from judge.utils.contest_results import preload_public_problems
 from judge.utils.streaks import enabled, public_summary_map
 from judge.utils.views import DiggPaginatorMixin, TitleMixin, add_file_response, generic_message
 
@@ -460,7 +461,7 @@ class SubmissionsListBase(DiggPaginatorMixin, TitleMixin, ListView):
             # (or runs the subquery for every submission, which is even more horrifying to think about).
             queryset = queryset.filter(language__in=list(
                 Language.objects.filter(key__in=self.selected_languages).values_list('id', flat=True)))
-        if self.in_contest and (self.contest.offline_mode or self.contest.has_hidden_subtasks):
+        if self.in_contest and (self.contest.effective_offline_mode or self.contest.effective_hidden_subtasks):
             if not self.contest.is_editable_by(self.request.user):
                 if self.selected_statuses:
                     return Submission.visible.none()
@@ -513,10 +514,11 @@ class SubmissionsListBase(DiggPaginatorMixin, TitleMixin, ListView):
             lambda: user_tester_ids(profile, page_problem_ids), set,
         ) if authenticated else []
 
+        page = list(context['submissions'])
+        preload_public_problems(submission.contest_object for submission in page)
         # Owner streak badges: one batched summary query for the whole page.
         context['streak_enabled'] = enabled()
         if context['streak_enabled']:
-            page = list(context['submissions'])
             streak_map = public_summary_map([submission.user for submission in page])
             for submission in page:
                 submission.user.streak = streak_map.get(submission.user_id)

@@ -3,7 +3,7 @@
 {% set first_sub = submissions|first %}
 {% set detected_contest = contest if contest else (first_sub.contest.participation.contest if first_sub and first_sub.contest else None) %}
 {% set can_edit_view = detected_contest.is_editable_by(request.user) if detected_contest else False %}
-{% set is_silent_view = detected_contest and detected_contest.offline_mode and not can_edit_view %}
+{% set is_silent_view = detected_contest and detected_contest.effective_offline_mode and not can_edit_view %}
 
 {% block js_media %}
     <script type="text/javascript">

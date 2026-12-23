@@ -1,7 +1,7 @@
 from operator import attrgetter
 
 from django import forms
-from django.contrib import admin
+from django.contrib import admin, messages
 from django.db import transaction
 from django.forms import ModelForm
 from django.urls import reverse_lazy
@@ -11,6 +11,7 @@ from django.utils.translation import gettext, gettext_lazy as _, ngettext
 from reversion.admin import VersionAdmin
 
 from judge.models import LanguageLimit, Problem, ProblemClarification, ProblemTranslation, Profile, Solution
+from judge.utils.contest_results import refresh_problem_contests, validate_publication
 from judge.utils.views import NoBatchDeleteMixin
 from judge.utils.problem_mirror import get_mirrorable_source_queryset, validate_mirror_source_for_target
 from judge.widgets import AdminHeavySelect2MultipleWidget, AdminHeavySelect2Widget, AdminMartorWidget, \
@@ -267,9 +268,18 @@ class ProblemAdmin(NoBatchDeleteMixin, VersionAdmin):
         from judge.tasks import rescore_problem
         transaction.on_commit(rescore_problem.s(problem_id, publicy_changed).delay)
 
+    @transaction.atomic
     def make_public_and_update_publish_date(self, request, queryset):
-        count = queryset.update(is_public=True, date=timezone.now())
-        for problem_id in queryset.values_list('id', flat=True):
+        selected = dict(queryset.select_for_update().order_by('pk').values_list('pk', 'is_public'))
+        changed = [pk for pk, public in selected.items() if not public]
+        try:
+            validate_publication(changed)
+        except forms.ValidationError as exc:
+            self.message_user(request, exc.messages[0], messages.ERROR)
+            return
+        count = Problem.objects.filter(pk__in=selected).update(is_public=True, date=timezone.now())
+        transaction.on_commit(lambda: refresh_problem_contests(changed))
+        for problem_id in selected:
             self._rescore(request, problem_id, True)
 
         self.message_user(request, ngettext('%d problem successfully marked as public.',
@@ -278,9 +288,13 @@ class ProblemAdmin(NoBatchDeleteMixin, VersionAdmin):
 
     make_public_and_update_publish_date.short_description = _('Mark problems as public and set publish date to now')
 
+    @transaction.atomic
     def make_private(self, request, queryset):
-        count = queryset.update(is_public=False)
-        for problem_id in queryset.values_list('id', flat=True):
+        selected = dict(queryset.select_for_update().order_by('pk').values_list('pk', 'is_public'))
+        changed = [pk for pk, public in selected.items() if public]
+        count = Problem.objects.filter(pk__in=selected).update(is_public=False)
+        transaction.on_commit(lambda: refresh_problem_contests(changed))
+        for problem_id in selected:
             self._rescore(request, problem_id, True)
         self.message_user(request, ngettext('%d problem successfully marked as private.',
                                             '%d problems successfully marked as private.',

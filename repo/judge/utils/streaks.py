@@ -12,6 +12,7 @@ from django.utils import timezone
 
 from judge.models import (Problem, Submission, StreakSummary, StreakContribution,
                           StreakDay, StreakRun, StreakEpoch, StreakEvent, StreakProgress)
+from judge.utils.contest_results import unrestricted_results
 
 
 STREAK_TIMEZONE_NAME = 'Asia/Ho_Chi_Minh'
@@ -61,9 +62,8 @@ def baseline_progress(user_id, problem, submissions=None):
     from judge.utils.subtask_scoring import cumulative_breakdown
     rows = (Submission.visible.filter(status='D').filter(
         Q(is_pretested=False) | Q(batch_scoring__pretests=[])) if submissions is None else submissions)
-    rows = rows.filter(user_id=user_id, problem_id=problem.pk).exclude(
-        Q(contest_object__offline_mode=True) | Q(contest_object__has_hidden_subtasks=True) |
-        Q(contest_object__end_time__gt=timezone.now()))
+    rows = rows.filter(unrestricted_results(submission=True), user_id=user_id, problem_id=problem.pk).exclude(
+        contest_object__end_time__gt=timezone.now())
     if problem.subtask_score_state == 'ON':
         breakdown = cumulative_breakdown(user_id, problem, submissions=rows)
         return score_decimal(breakdown['points']), {str(row['batch']): row['points'] for row in breakdown['subtasks']}
@@ -216,12 +216,12 @@ def results_published(submission):
 
 def _contest_published(contest):
     return not contest or (contest.end_time <= timezone.now() and
-                           not contest.offline_mode and not contest.has_hidden_subtasks)
+                           not contest.effective_offline_mode and not contest.effective_hidden_subtasks)
 
 
 def _published_contests(now):
     from judge.models import Contest
-    return Contest.objects.filter(end_time__lte=now, offline_mode=False, has_hidden_subtasks=False)
+    return Contest.objects.filter(unrestricted_results(), end_time__lte=now)
 
 
 def ready_streak_events(now):

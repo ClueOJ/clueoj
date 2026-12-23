@@ -67,6 +67,14 @@ class StreakBestTests(legacy.AchievementMixin, CommonDataMixin, TestCase):
         self.earn(70, 2)
         self.assertEqual(list(StreakContribution.objects.order_by('id').values_list('points', flat=True)), [60, 70])
 
+    def test_active_contest_with_public_problem_ignores_both_stored_flags(self):
+        contest = create_contest(key='public_best', offline_mode=True, has_hidden_subtasks=True)
+        ContestProblem.objects.bulk_create([ContestProblem(contest=contest, problem=self.problem, order=1, points=100)])
+        self.earn(70, contest_object=contest)
+        self.earn(60, 1)
+        self.earn(80, 2)
+        self.assertEqual(list(StreakContribution.objects.order_by('id').values_list('points', flat=True)), [70, 80])
+
     def test_cumulative_contest_uses_component_maxima(self):
         live = create_contest(key='best_sub', end_time=timezone.now() + timedelta(hours=1))
         self.cumulative()
@@ -190,15 +198,18 @@ class StreakBestTests(legacy.AchievementMixin, CommonDataMixin, TestCase):
         self.assertFalse(StreakContribution.objects.filter(submission_id=sub.pk).exists())
         self.assertEqual(len(self.days()), 1)
 
-    def test_cutover_blocks_hidden_contests_and_inflight(self):
+    def test_cutover_reports_inactive_flags_and_still_blocks_inflight(self):
         sub = self.new()
         with self.assertRaisesRegex(CommandError, 'outstanding'):
             call_command('prepare_streak_best', '--all')
         self.finish(sub, 0)
         blind = create_contest(key='blind_blocker', has_hidden_subtasks=True)
-        ContestProblem.objects.create(contest=blind, problem=self.problem, order=1, points=100)
-        with self.assertRaisesRegex(CommandError, 'P1.5'):
-            call_command('prepare_streak_best', '--all')
+        # Pre-policy configuration, impossible to add through the contest forms.
+        ContestProblem.objects.bulk_create([ContestProblem(contest=blind, problem=self.problem, order=1, points=100)])
+        output = io.StringIO()
+        call_command('prepare_streak_best', '--all', stdout=output)
+        self.assertIn('Inactive result settings on public-problem contests: 1', output.getvalue())
+        self.assertIn('Dry run', output.getvalue())
 
     @patch('judge.judgeapi._send_submission', return_value=True)
     def test_judgeapi_snapshot_then_rollback(self, send):

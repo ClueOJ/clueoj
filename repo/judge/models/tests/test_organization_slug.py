@@ -355,7 +355,7 @@ class OrganizationSlugTests(TestCase):
 
     def test_ranking_render_keeps_the_revision_it_started_with(self):
         ranking = ContestRanking()
-        ranking.object = SimpleNamespace(key='oldschool_round')
+        ranking.object = SimpleNamespace(key='oldschool_round', effective_hidden_subtasks=False)
         ranking.request = SimpleNamespace(LANGUAGE_CODE='en')
         ranking.is_frozen = False
         with patch('judge.views.contests.contest_ranking_revision', side_effect=('before', 'after')) as revision:

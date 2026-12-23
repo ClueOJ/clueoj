@@ -13,7 +13,7 @@ from django.contrib.auth.context_processors import PermWrapper
 from django.contrib.auth.mixins import LoginRequiredMixin, PermissionRequiredMixin
 from django.core.cache import cache
 from django.core.exceptions import ImproperlyConfigured, ObjectDoesNotExist, PermissionDenied, ValidationError
-from django.db import IntegrityError
+from django.db import IntegrityError, transaction
 from django.db.models import BooleanField, Case, Count, F, FloatField, IntegerField, Max, Min, OuterRef, Q, Subquery, \
     Sum, Value, When
 from django.db.models.expressions import CombinedExpression
@@ -49,6 +49,7 @@ from judge.tasks import on_new_contest, prepare_contest_data, run_moss
 from judge.tasks.contest import contest_ranking_revision, schedule_contest_rescore
 from judge.utils.celery import redirect_to_task_status, task_status_by_id, task_status_url_by_id
 from judge.utils.cms import parse_csv_ranking
+from judge.utils.contest_results import validate_contest_problems
 from judge.utils.opengraph import generate_opengraph
 from judge.utils.organization import OrganizationContestDurationError, validate_organization_contest_duration
 from judge.utils.organization_slug import OrganizationSlugError
@@ -392,6 +393,12 @@ class ContestClone(ContestMixin, PermissionRequiredMixin, TitleMixin, SingleObje
             private_contestants = list(contest.private_contestants.all())
             view_contest_scoreboard = list(contest.view_contest_scoreboard.all())
             contest_problems = list(contest.contest_problems.all())
+            links = {cp.pk: cp.problem_id for cp in contest_problems}
+            try:
+                validate_contest_problems(contest, links.values(), links)
+            except ValidationError as exc:
+                form.add_error(None, exc)
+                return self.form_invalid(form)
             old_key = contest.key
 
             contest.pk = None
@@ -941,7 +948,7 @@ class ContestRankingBase(ContestMixin, TitleMixin, DetailView):
     def check_can_see_own_scoreboard(self):
         if not self.object.can_see_own_scoreboard(self.request.user):
             raise Http404()
-        if self.object.offline_mode and (not self.can_edit):
+        if self.object.effective_offline_mode and (not self.can_edit):
             raise Http404()
 
     @property
@@ -1024,7 +1031,8 @@ class ContestRanking(ContestRankingBase):
 
     @property
     def cache_key(self):
-        return f'contest_ranking_cache_{self.object.key}_{self.show_virtual}_{self.is_frozen}_' \
+        return f'contest_ranking_cache_{self.object.key}_{self.object.effective_hidden_subtasks}_' \
+               f'{self.show_virtual}_{self.is_frozen}_' \
                f'{self.request.LANGUAGE_CODE}_{self.ranking_revision}'
 
     @property
@@ -1494,10 +1502,12 @@ class CreateContest(PermissionRequiredMixin, TitleMixin, CreateView):
         self.object.authors.add(self.request.profile)
         self.object.save()
 
+    @transaction.atomic
     def post(self, request, *args, **kwargs):
         self.object = None
         form = self.get_form()
         form_set = self.get_contest_problem_formset()
+        form_set.instance = form.instance
         if form.is_valid() and form_set.is_valid():
             try:
                 with revisions.create_revision(atomic=True):
@@ -1513,7 +1523,7 @@ class CreateContest(PermissionRequiredMixin, TitleMixin, CreateView):
             except OrganizationContestDurationError as exc:
                 form.add_error('end_time', exc)
             else:
-                on_new_contest.delay(contest_id=self.object.pk)
+                transaction.on_commit(partial(on_new_contest.delay, contest_id=self.object.pk))
                 return HttpResponseRedirect(self.get_success_url())
         return self.render_to_response(self.get_context_data(form=form, contest_problem_formset=form_set))
 
@@ -1562,21 +1572,23 @@ class EditContest(ContestMixin, LoginRequiredMixin, TitleMixin, UpdateView):
     def get_contest_problem_formset(self):
         org_pk = self.get_contest_problem_org_pk()
         if self.request.POST:
-            return ProposeContestProblemFormSet(self.request.POST, instance=self.get_object(), org_pk=org_pk)
-        return ProposeContestProblemFormSet(instance=self.get_object(), org_pk=org_pk)
+            return ProposeContestProblemFormSet(self.request.POST, instance=self.object, org_pk=org_pk)
+        return ProposeContestProblemFormSet(instance=self.object, org_pk=org_pk)
 
     def get_context_data(self, **kwargs):
         data = super().get_context_data(**kwargs)
-        data['contest_problem_formset'] = self.get_contest_problem_formset()
+        if 'contest_problem_formset' not in data:
+            data['contest_problem_formset'] = self.get_contest_problem_formset()
         try:
             data['public_ranking_link'] = self.object.public_ranking_link
         except ContestPublicRankingLink.DoesNotExist:
             data['public_ranking_link'] = None
         return data
 
+    @transaction.atomic
     def post(self, request, *args, **kwargs):
         self.object = self.get_object()
-        was_clueoj_format = self.object.format_name == 'vnoj'
+        old_format = self.object.format_name
         form = self.get_form()
         form_set = self.get_contest_problem_formset()
 
@@ -1594,7 +1606,7 @@ class EditContest(ContestMixin, LoginRequiredMixin, TitleMixin, UpdateView):
 
                 revisions.set_comment(_('Edited from site'))
                 revisions.set_user(self.request.user)
-                if was_clueoj_format or self.object.format_name == 'vnoj':
+                if {old_format, self.object.format_name}.intersection({'vnoj', 'ioi16'}):
                     score_fields = {'format_name', 'frozen_last_minutes'}
                     if (form.format_config_changed or score_fields.intersection(form.changed_data)
                             or form_set.has_changed()):
@@ -1602,7 +1614,9 @@ class EditContest(ContestMixin, LoginRequiredMixin, TitleMixin, UpdateView):
 
             return HttpResponseRedirect(self.get_success_url())
         else:
-            return self.render_to_response(self.get_context_data(object=self.object))
+            return self.render_to_response(self.get_context_data(
+                object=self.object, form=form, contest_problem_formset=form_set,
+            ))
 
 
 class ContestDataMixin(ContestMixin, LoginRequiredMixin):

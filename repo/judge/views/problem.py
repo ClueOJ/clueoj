@@ -1376,6 +1376,7 @@ class ProblemEdit(ProblemMixin, TitleMixin, UpdateView):
         elif statement_file is not None:
             problem.pdf_url = pdf_statement_uploader(statement_file)
 
+    @transaction.atomic
     def post(self, request, *args, **kwargs):
         self.object = self.get_object()
         form = self.get_form()
@@ -1395,7 +1396,7 @@ class ProblemEdit(ProblemMixin, TitleMixin, UpdateView):
 
             return HttpResponseRedirect(reverse('problem_detail', args=[self.object.code]))
 
-        return self.render_to_response(self.get_context_data(object=self.object))
+        return self.render_to_response(self.get_context_data(object=self.object, form=form))
 
     def dispatch(self, request, *args, **kwargs):
         try:

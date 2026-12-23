@@ -128,6 +128,8 @@ class SubmissionLimitTests(CommonDataMixin, TestCase):
                 form = admin_form(data=data, instance=Contest.objects.get(pk=self.contest.pk))
                 self.assertTrue(form.is_valid(), form.errors)
                 self.assertEqual(form.save().max_pending_submissions, expected)
+                # Each subsequent POST starts from the current read-only format_config.
+                self.contest.refresh_from_db()
         for raw in ('0', '-1', '1.5', 'abc'):
             with self.subTest(raw=raw):
                 data = self.form_data(admin_form(instance=self.contest))

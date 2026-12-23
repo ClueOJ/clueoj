@@ -76,7 +76,7 @@ class ConservativeRanking(ContestRankingBase):
         key = 'conservative:table:%s:%s:%s:%s:%s:%s:%s:%s:%s:%s' % (
             contest.pk, contest.conservative_revision, version, scope, self.is_frozen,
             show_virtual, self.request.LANGUAGE_CODE, contest.conservative_state,
-            str(contest.has_hidden_subtasks) + str(contest.conservative_visibility) + (
+            str(contest.effective_hidden_subtasks) + str(contest.conservative_visibility) + (
                 contest.frozen_time.isoformat() if self.is_frozen else ''), SCORING_VERSION)
         # Administrative cells contain CSRF tokens. Organization filters can contain hidden memberships.
         cacheable = not (self.can_edit or self.can_filter_hidden_organizations)
@@ -128,12 +128,12 @@ class ConservativeRanking(ContestRankingBase):
             conservative_data__generation=contest.conservative_revision,
             conservative_data__scoring_version=SCORING_VERSION, conservative_data__status='valid').exists()
         fields = ['submission_id', 'problem_id', 'participation_id']
-        fields += ['conservative_data'] if contest.has_hidden_subtasks else ['conservative_points']
+        fields += ['conservative_data'] if contest.effective_hidden_subtasks else ['conservative_points']
         for row in valid.order_by('submission__date', 'submission_id').values(*fields).iterator():
             cp = problem_map.get(row['problem_id'])
             if cp is None:
                 continue
-            if contest.has_hidden_subtasks:
+            if contest.effective_hidden_subtasks:
                 hidden = {int(n.strip()) for n in cp.hidden_subtasks.split(',') if n.strip().isdigit() and int(n.strip()) > 0}
                 points = visible_points(row['conservative_data'], cp, hidden)
             else:
