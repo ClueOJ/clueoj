@@ -13,11 +13,12 @@ from django.utils.translation import gettext_lazy as _, ngettext
 from reversion.admin import VersionAdmin
 
 from django_ace import AceWidget
-from judge.forms import ContestFormatForm
+from judge.forms import ContestFormatForm, ContestProblemFormSet
 from judge.models import Contest, ContestAnnouncement, ContestJudgingPriority, ContestProblem, ContestSubmission, \
     Profile, Rating, Submission
 from judge.ratings import rate_contest
 from judge.tasks.contest import schedule_contest_rescore
+from judge.utils.contest_results import validate_contest_problems
 from judge.utils.organization import OrganizationContestDurationError, validate_organization_contest_duration
 from judge.utils.views import NoBatchDeleteMixin
 from judge.widgets import AdminHeavySelect2MultipleWidget, AdminHeavySelect2Widget, AdminMartorWidget, \
@@ -72,6 +73,7 @@ class ContestProblemInline(SortableInlineAdminMixin, admin.TabularInline):
               'rejudge_column', 'rescore_column')
     readonly_fields = ('rejudge_column', 'rescore_column')
     form = ContestProblemInlineForm
+    formset = ContestProblemFormSet
 
     def rejudge_column(self, obj):
         if obj.id is None:
@@ -110,6 +112,7 @@ class ContestAnnouncementInline(admin.StackedInline):
 
 class ContestForm(ContestFormatForm):
     priority_judging = BooleanField(label=_('Priority judging'), required=False)
+    has_problem_inline = True
 
     def __init__(self, *args, **kwargs):
         super(ContestForm, self).__init__(*args, **kwargs)
@@ -141,7 +144,12 @@ class ContestForm(ContestFormatForm):
         except OrganizationContestDurationError as exc:
             self.add_error('end_time', exc)
             return cleaned_data
-        cleaned_data['banned_users'].filter(current_contest__contest=self.instance).update(current_contest=None)
+        # Admin may omit the entire inline for users without ContestProblem permissions.
+        if self.instance.pk and not self.has_problem_inline:
+            self.instance.offline_mode = cleaned_data.get('offline_mode', self.instance.offline_mode)
+            self.instance.has_hidden_subtasks = cleaned_data.get('has_hidden_subtasks', self.instance.has_hidden_subtasks)
+            links = dict(self.instance.contest_problems.values_list('pk', 'problem_id'))
+            validate_contest_problems(self.instance, links.values(), links)
         return cleaned_data
 
     class Meta:
@@ -255,6 +263,7 @@ class ContestAdmin(NoBatchDeleteMixin, VersionAdmin):
 
     def save_related(self, request, form, formsets, change):
         super().save_related(request, form, formsets, change)
+        form.cleaned_data['banned_users'].filter(current_contest__contest=form.instance).update(current_contest=None)
         score_fields = {'frozen_last_minutes', 'format_name'}
         if (form.format_config_changed or score_fields.intersection(form.changed_data)
                 or any(formset.has_changed() for formset in formsets)):
@@ -367,6 +376,9 @@ class ContestAdmin(NoBatchDeleteMixin, VersionAdmin):
 
     def get_form(self, request, obj=None, **kwargs):
         form = super(ContestAdmin, self).get_form(request, obj, **kwargs)
+        if request.method == 'POST':
+            form.has_problem_inline = any(isinstance(inline, ContestProblemInline)
+                                          for inline in self.get_inline_instances(request, obj))
         if 'problem_label_script' in form.base_fields:
             # form.base_fields['problem_label_script'] does not exist when the user has only view permission
             # on the model.

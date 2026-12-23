@@ -17,9 +17,11 @@ class BaseContestFormat(metaclass=ABCMeta):
 
     @property
     def has_hidden_subtasks(self):
-        return self.contest.has_hidden_subtasks
+        return self.contest.effective_hidden_subtasks
 
     def get_hidden_subtasks(self):
+        if self.contest.has_public_problem:
+            return {}
         queryset = self.contest.contest_problems.values_list("id", "hidden_subtasks")
         res = {}
         for problem_id, hidden_subtasks in queryset:

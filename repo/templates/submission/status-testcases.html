@@ -30,7 +30,7 @@
 {% set contest_sub = submission.contest %}
 {% set real_contest = contest_sub.participation.contest if contest_sub else None %}
 {% set can_edit = real_contest.is_editable_by(request.user) if real_contest else False %}
-{% set is_silent = real_contest and real_contest.offline_mode and not can_edit %}
+{% set is_silent = real_contest and real_contest.effective_offline_mode and not can_edit %}
 
 {% if is_silent %}
     <div class="alert alert-info">

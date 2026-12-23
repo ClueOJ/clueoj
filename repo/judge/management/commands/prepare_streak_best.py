@@ -23,10 +23,10 @@ class Command(BaseCommand):
         users = options['users']
         if not StreakEpoch.objects.filter(pk=1).exists():
             raise CommandError('Missing streak start marker.')
-        blind = Contest.objects.filter(problems__is_public=True).filter(
+        legacy = Contest.objects.filter(problems__is_public=True).filter(
             Q(offline_mode=True) | Q(has_hidden_subtasks=True)).distinct().count()
-        if blind:
-            raise CommandError('%d contests with public problems withhold results. Resolve P1.5 first.' % blind)
+        if legacy:
+            self.stdout.write('Inactive result settings on public-problem contests: %d' % legacy)
         running = Submission.objects.filter(status__in=Submission.IN_PROGRESS_GRADING_STATUS)
         events = StreakEvent.objects.filter(pending=True, applied=False)
         attempts = ExamOfflineAttempt.objects.filter(revealed_at=None).exclude(streak_best=True)

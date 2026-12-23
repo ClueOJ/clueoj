@@ -10205,3 +10205,24 @@ msgstr "Bài đã ghim, đã nộp nhưng chưa AC"
 
 msgid "Pinned problem, not attempted"
 msgstr "Bài đã ghim, chưa nộp"
+
+msgid "A contest with public problems cannot use offline mode or hidden subtasks. Turn off both options or remove all public problems."
+msgstr "Contest có bài công khai không thể dùng chế độ offline hoặc ẩn subtask. Hãy tắt cả hai tùy chọn hoặc bỏ tất cả bài công khai."
+
+msgid "The contest problems changed. Reload the page and try again."
+msgstr "Danh sách bài của contest đã thay đổi. Hãy tải lại trang rồi thử lại."
+
+msgid "Turn off offline mode and hidden subtasks in all linked contests before making problems public."
+msgstr "Hãy tắt chế độ offline và ẩn subtask trong tất cả contest liên quan trước khi công khai bài."
+
+msgid "This option is saved but inactive while the contest has public problems. Removing the last public problem will reactivate it unless you turn it off."
+msgstr "Tùy chọn này đã được lưu nhưng không có hiệu lực khi contest có bài công khai. Nếu không tắt, tùy chọn sẽ có hiệu lực trở lại khi bạn bỏ bài công khai cuối cùng."
+
+msgid "Turn off hidden subtasks"
+msgstr "Tắt ẩn subtask"
+
+msgid "Hidden subtasks cannot be enabled on this edit page."
+msgstr "Không thể bật ẩn subtask trên trang chỉnh sửa này."
+
+msgid "Hidden subtasks are currently configured. They only take effect when the contest has no public problems."
+msgstr "Contest đang bật ẩn subtask. Tùy chọn này chỉ có hiệu lực khi contest không có bài công khai."

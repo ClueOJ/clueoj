@@ -713,7 +713,14 @@ class Problem(models.Model):
         from judge.utils.problem_mirror import validate_mirror_structure
         validate_mirror_structure(self.mirror_of_id, self.pk)
         if self.pk and not self._state.adding:
-            current = type(self).objects.only('mirror_of_id', 'is_locked').get(pk=self.pk)
+            current = type(self).objects.only('mirror_of_id', 'is_locked', 'is_public').get(pk=self.pk)
+            if self.is_public and not current.is_public:
+                from judge.utils.contest_results import validate_publication
+                # The admin and site edit transactions must report a concurrent
+                # contest edit as a form error, before writing any model.
+                with transaction.atomic():
+                    type(self).objects.select_for_update().only('pk').get(pk=self.pk)
+                    validate_publication([self.pk])
             if self.mirror_of_id != current.mirror_of_id:
                 from judge.utils.test_data_lock import require_editing
                 require_editing(current)
@@ -733,6 +740,12 @@ class Problem(models.Model):
             with transaction.atomic():
                 current = type(self).objects.select_for_update().get(pk=self.pk)
                 fields = kwargs.get('update_fields')
+                if ((fields is None or 'is_public' in fields) and 'is_public' in self.__dict__
+                        and self.is_public != current.is_public):
+                    from judge.utils.contest_results import refresh_problem_contests, validate_publication
+                    if self.is_public:
+                        validate_publication([self.pk])
+                    transaction.on_commit(lambda pk=self.pk: refresh_problem_contests([pk]))
                 if current.code != self.__original_code:
                     if self.code != self.__original_code and (fields is None or 'code' in fields):
                         raise ValidationError(_('The problem code changed. Reload the page and try again.'))

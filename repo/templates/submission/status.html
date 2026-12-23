@@ -65,7 +65,7 @@
 {% endblock %}
 
 {% set can_edit = submission.problem.is_editable_by(request.user) %}
-{% set is_silent = request.in_contest and request.participation.contest.offline_mode and not can_edit %}
+{% set is_silent = request.in_contest and request.participation.contest.effective_offline_mode and not can_edit %}
 
 {% block body %}
     <br>

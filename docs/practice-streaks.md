@@ -29,14 +29,38 @@ The worker serializes by user, merges adjacent runs and clears day_due_at in
 one transaction. A failed projection can retry after 30 seconds. It does not
 need the source submission to survive. Legacy events still drain separately.
 
+### Contest result visibility
+
+One `Problem.is_public` link disables contest offline mode and hidden subtasks
+for **every** problem in that contest. Existing flags and per-problem masks
+remain stored. Removing the last public link can reactivate them. The contest
+editor and admin validate the proposed flags against the final set of problems,
+including inline replacements and deletions. A legacy contest with both
+public problems and stored restrictions must be corrected before saving.
+Publication of a linked private problem also checks the affected contests.
+
+Check active contests before this change takes effect. It may expose previously
+withheld scores. Existing access checks, scoreboard freeze and separate offline
+exam reveals still apply. The legacy streak worker waits for the contest end
+and can settle previously blocked events without replaying awarded days.
+
+For IOI contests with stored masks, run `manage.py check_public_contest_scores`
+to compare the standings against saved batch results. Review differences
+before using `--contest KEY --apply` during a quiet window. This updates the
+affected participation rows and ranking caches. It leaves submissions,
+disqualified rows, ratings, and awarded streaks intact. Repeat the dry run
+to check that there are no remaining differences.
+
 ### Local rehearsal and staged rollout
 
 1. Apply the additive migration before starting the compatible web, bridge,
    external judge and worker code. Keep STREAKS_BEST_ENABLED false initially.
    Do not rerun initialize_streaks or reconstruct historical days.
-2. Resolve P1.5 before activation. Run `manage.py prepare_streak_best --user 42`
+2. Deploy the same contest visibility rules to every process before activation.
+   Run `manage.py prepare_streak_best --user 42`
    for a profile ID, repeat the option for a cohort, or use `--all`. The dry
-   run checks public contest flags, in-flight judging and unresolved events.
+   run reports inactive legacy flags and blocks on in-flight judging and
+   unresolved events.
 3. Back up and verify restoration. Pause admission, judging, reveals and
    workers for the cutover. Repeat the check with `--apply` to transfer original
    offline snapshots and mark their old events as handed off atomically.

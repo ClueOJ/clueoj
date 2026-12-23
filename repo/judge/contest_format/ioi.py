@@ -25,27 +25,9 @@ class IOIContestFormat(VNOJContestFormat):
     def uses_time(self):
         return self.config['cumtime']
 
-    @property
-    def has_hidden_subtasks(self):
-        # Return based on contest or override the class-level value
-        return self.contest.has_hidden_subtasks if hasattr(self.contest, 'has_hidden_subtasks') else True
-
     def get_hidden_subtasks(self):
-        queryset = self.contest.contest_problems.values_list("id", "hidden_subtasks")
-        res = {}
-        for problem_id, hidden_subtasks in queryset:
-            subtasks = set()
-            if hidden_subtasks:
-                hidden_subtasks = hidden_subtasks.split(",")
-                for i in hidden_subtasks:
-                    try:
-                        number = int(i)
-                        if number > 0:
-                            subtasks.add(number)
-                    except ValueError:
-                        pass
-            res[str(problem_id)] = subtasks
-        return res
+        # Zero is the default sentinel, never an IOI batch number.
+        return {pk: {n for n in numbers if n > 0} for pk, numbers in super().get_hidden_subtasks().items()}
 
     def get_results_by_subtask(self, participation, include_frozen=False):
         from judge.contest_format.batch_results import contest_batch_results
@@ -96,5 +78,5 @@ class IOIContestFormat(VNOJContestFormat):
                 'The scoreboard will be frozen in the **last %d minutes**.',
                 self.contest.frozen_last_minutes,
             ) % self.contest.frozen_last_minutes
-        if self.contest.has_hidden_subtasks:
+        if self.has_hidden_subtasks:
             yield _('The contest will use hidden subtasks system.')

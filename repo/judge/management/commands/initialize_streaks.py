@@ -12,6 +12,7 @@ from django.utils import timezone
 from judge.models import (Problem, Submission, StreakEpoch, StreakProgress, StreakEvent,
                           StreakSummary, StreakContribution, StreakDay, StreakRun,
                           StreakProblemState, StreakRebuildRequest)
+from judge.utils.contest_results import unrestricted_results
 from judge.utils.streaks import baseline_progress, progress_generation, score_decimal
 
 
@@ -57,7 +58,7 @@ class Command(BaseCommand):
             all_rows = Submission.objects.filter(pk__lte=cutoff, date__lte=started_at)
             full_published = (Q(status='D', offline_hidden=False) &
                 (Q(is_pretested=False) | Q(batch_scoring__pretests=[])) &
-                ~Q(contest_object__offline_mode=True) & ~Q(contest_object__has_hidden_subtasks=True) &
+                unrestricted_results(submission=True) &
                 (Q(contest_object__isnull=True) | Q(contest_object__end_time__lte=started_at)))
             rows = all_rows.filter(full_published)
             cumulative_ids = [pk for pk, p in problems.items() if p.subtask_score_state == 'ON']

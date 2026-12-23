@@ -22,7 +22,7 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
-from judge.models import (Language, Problem, Submission, SubmissionBatchResult, SubmissionTestCase,
+from judge.models import (ContestProblem, Language, Problem, Submission, SubmissionBatchResult, SubmissionTestCase,
                           StreakContribution, StreakDay, StreakRun, StreakSummary,
                           StreakEpoch, StreakEvent, StreakProgress, ExamTag)
 from judge.models.tests.util import (CommonDataMixin, create_problem, create_contest, create_contest_participation,
@@ -520,6 +520,26 @@ class StreakTests(AchievementMixin, CommonDataMixin, TestCase):
         StreakEvent.objects.update(available_at=timezone.now(), retry_at=None)
         drain_streak_work.run()
         self.assertEqual(len(self.days()), 1)
+
+    def test_legacy_public_contest_releases_only_ended_events_once(self):
+        from judge.utils.streaks import baseline_progress
+        self.earn(20)
+        ended = create_contest(key='ended_public', end_time=timezone.now() - timedelta(hours=1),
+                               has_hidden_subtasks=True)
+        live = create_contest(key='live_public', offline_mode=True)
+        self.finish(self.new(1, contest_object=ended), 50)
+        self.finish(self.new(2, contest_object=live), 70)
+        self.assertEqual(drain_streak_work.run(), 0)
+        # Emulate existing pending work at rollout, without rewriting either flag.
+        ContestProblem.objects.bulk_create([
+            ContestProblem(contest=c, problem=self.problem, points=100, order=1) for c in (ended, live)
+        ])
+        self.assertEqual(baseline_progress(self.profile.pk, self.problem)[0], 50)
+        self.assertEqual(drain_streak_work.run(), 1)
+        self.assertEqual(drain_streak_work.run(), 0)
+        self.assertEqual(self.days(), [streak_day(self.base + timedelta(days=i)) for i in range(2)])
+        self.assertEqual(StreakContribution.objects.count(), 2)
+        self.assertEqual(StreakEvent.objects.get(pending=True).contest_id, live.pk)
 
     def test_hidden_contest_enters_batch_after_publication(self):
         contest = create_contest(key='hidden_streak', end_time=timezone.now() - timedelta(hours=1),

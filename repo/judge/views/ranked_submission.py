@@ -16,7 +16,8 @@ class RankedSubmissions(ProblemSubmissions):
     dynamic_update = False
 
     def get_queryset(self):
-        if self.in_contest and (self.contest.offline_mode or self.contest.has_hidden_subtasks) and not self.contest.is_editable_by (self.request.user):
+        if (self.in_contest and (self.contest.effective_offline_mode or self.contest.effective_hidden_subtasks)
+                and not self.contest.is_editable_by(self.request.user)):
             return Submission.visible.none()
 
         params = [self.problem.id]

@@ -29,6 +29,7 @@ from judge.contest_format.vnoj import VNOJContestFormat
 from judge.models import BlogPost, Contest, ContestAnnouncement, ContestProblem, Language, LanguageLimit, \
     ExamCategory, ExamHostLocation, ExamProvince, ExamTag, Organization, Problem, Profile, Solution, Submission, \
     WebAuthnCredential
+from judge.utils.contest_results import validate_contest_problems
 from judge.utils.organization import OrganizationContestDurationError, get_organization_code_prefix, \
     get_organization_problem_code_prefix, has_organization_code_prefix, validate_organization_contest_duration
 from judge.utils.organization_slug import format_slug_change_time, slug_change_available_at
@@ -924,10 +925,40 @@ class ProposeContestProblemForm(ModelForm):
         }
 
 
+class ContestProblemFormSet(forms.BaseInlineFormSet):
+    """Apply edits to the saved links, including unchanged rows omitted by a client."""
+
+    def clean(self):
+        super().clean()
+        if any(self.errors):
+            return
+        original = dict(self.get_queryset().values_list('pk', 'problem_id'))
+        retained = original.copy()
+        proposed = set()
+        seen = set()
+        for index, form in enumerate(self.forms):
+            row = form.cleaned_data.get('id')
+            if row is not None:
+                if (index >= self.initial_form_count() or row.pk not in original or row.pk in seen
+                        or row.pk != form.instance.pk or row.problem_id != original[row.pk]):
+                    raise ValidationError(_('The contest problems changed. Reload the page and try again.'))
+                seen.add(row.pk)
+            deleted = self.can_delete and self._should_delete_form(form)
+            problem = form.cleaned_data.get('problem')
+            if row is not None and (deleted or problem is not None):
+                retained.pop(row.pk)
+            if deleted:
+                continue
+            if problem is not None:
+                proposed.add(problem.pk)
+        validate_contest_problems(self.instance, proposed.union(retained.values()), original)
+
+
 class ProposeContestProblemFormSet(
         inlineformset_factory(
             Contest,
             ContestProblem,
+            formset=ContestProblemFormSet,
             form=ProposeContestProblemForm,
             can_delete=True,
         )):
@@ -1058,6 +1089,13 @@ class ContestFormatForm(ModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.original_format_config = self.instance.format_config
+        if self.instance.pk and (self.instance.offline_mode or self.instance.has_hidden_subtasks) and \
+                self.instance.problems.filter(is_public=True).exists():
+            for name in ('offline_mode', 'has_hidden_subtasks'):
+                if name in self.fields and getattr(self.instance, name):
+                    self.fields[name].help_text = _(
+                        'This option is saved but inactive while the contest has public problems. '
+                        'Removing the last public problem will reactivate it unless you turn it off.')
         if 'format_name' in self.fields:
             format_field = self.fields['format_name']
             format_field.widget = ContestFormatSelect(
@@ -1166,6 +1204,12 @@ class ContestForm(ContestFormatForm):
         super(ContestForm, self).__init__(*args, **kwargs)
         if self.instance.pk is not None:
             self.fields.pop('has_hidden_subtasks', None)
+            if self.instance.has_hidden_subtasks:
+                self.fields['disable_hidden_subtasks'] = BooleanField(
+                    required=False, label=_('Turn off hidden subtasks'),
+                    help_text=_('Hidden subtasks are currently configured. They only take effect when '
+                                'the contest has no public problems.'),
+                )
 
         # cannot use fields[].widget = ...
         # because it will remove the old values
@@ -1181,6 +1225,11 @@ class ContestForm(ContestFormatForm):
 
     def clean(self):
         cleaned_data = super().clean()
+        if (self.instance.pk and not self.instance.has_hidden_subtasks and
+                BooleanField(required=False).clean(self.data.get(self.add_prefix('has_hidden_subtasks')))):
+            self.add_error(None, _('Hidden subtasks cannot be enabled on this edit page.'))
+        if cleaned_data.get('disable_hidden_subtasks'):
+            self.instance.has_hidden_subtasks = False
         start_time = cleaned_data.get('start_time')
         end_time = cleaned_data.get('end_time')
 

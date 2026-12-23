@@ -244,7 +244,7 @@
 <hr style="padding-bottom: 0.3em">
 {% if request.in_contest and contest_problem %}
 {% set contest = contest_problem.contest %}
-{% set can_view_best_submissions = can_edit_problem or (not contest.offline_mode and not contest.has_hidden_subtasks and
+{% set can_view_best_submissions = can_edit_problem or (not contest.effective_offline_mode and not contest.effective_hidden_subtasks and
 contest.can_see_full_submission_list(request.user)) %}
 <div><a href="{{ url('contest_user_submissions', contest.key, request.user.username, problem.code) }}">{{ _('My
         submissions') }}</a></div>

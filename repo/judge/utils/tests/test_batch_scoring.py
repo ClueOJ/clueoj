@@ -1,17 +1,19 @@
 from datetime import timedelta
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from django.core.exceptions import ValidationError
+from django.core.management import call_command
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 
 from judge.bridge.judge_handler import JudgeHandler
 from judge.contest_format.ioi import IOIContestFormat
 from judge.contest_format.ultimate import UltimateContestFormat
-from judge.models import (ContestSubmission, Language, ProblemData, ProblemTestCase, Submission,
+from judge.models import (ContestProblem, ContestSubmission, Language, ProblemData, ProblemTestCase, Submission,
                           SubmissionBatchResult, SubmissionTestCase, problem_data_storage)
 from judge.models.tests.util import (CommonDataMixin, create_contest, create_contest_participation,
                                      create_contest_problem, create_problem)
@@ -170,6 +172,31 @@ class BatchScoringTests(CommonDataMixin, TestCase):
         self.assertEqual(data['cases'][0]['scoring_type'], 'min')
         self.assertEqual(data['cases'][0]['points'], 0)
 
+    def test_private_problem_in_mixed_contest_has_no_hidden_cases_in_ui_or_api(self):
+        from django.test import RequestFactory
+        from judge.views.api.api_v2 import APISubmissionDetail
+        from judge.views.submission import get_hidden_subtasks
+
+        self.cp.hidden_subtasks = '2'
+        self.cp.save()
+        self.contest.has_hidden_subtasks = True
+        self.contest.save(update_fields=['has_hidden_subtasks'])
+        self.add_batch(20)
+        self.add_batch(80)
+        sub = self.submission([[(10, 10), (10, 10)], [(40, 40), (40, 40)]])
+        Submission.objects.filter(pk=sub.pk).update(contest_object=self.contest)
+        sub.refresh_from_db()
+        view = APISubmissionDetail()
+        view.request = RequestFactory().get('/')
+        view.request.user = self.users['normal']
+        self.assertEqual(get_hidden_subtasks(view.request, sub), {2})
+        self.assertEqual([b['batch_id'] for b in view.get_object_data(sub)['cases']], [1])
+        public = create_problem('open_other', is_public=True)
+        ContestProblem.objects.bulk_create([ContestProblem(contest=self.contest, problem=public, order=2, points=100)])
+        sub.refresh_from_db()
+        self.assertEqual(get_hidden_subtasks(view.request, sub), set())
+        self.assertEqual([b['batch_id'] for b in view.get_object_data(sub)['cases']], [1, 2])
+
     def test_ioi_does_not_combine_individual_tests(self):
         self.add_batch()
         self.submission([[(10, 10), (0, 10)]])
@@ -208,6 +235,44 @@ class BatchScoringTests(CommonDataMixin, TestCase):
         self.assertEqual(rows[0][2].replace(tzinfo=None), first.date.replace(tzinfo=None))
         format.update_participation(self.participation)
         self.assertEqual(self.participation.score, 20)
+
+        # Adding a public problem disables even a mask on a different, private problem.
+        public = create_problem('public_batch', is_public=True)
+        link = create_contest_problem(self.contest, public, order=2)
+        self.assertEqual(format.get_hidden_subtasks(), {})
+        format.update_participation(self.participation)
+        self.assertEqual(self.participation.score, 100)
+        link.delete()
+        self.contest.refresh_from_db()
+        format.update_participation(self.participation)
+        self.assertEqual(self.participation.score, 20)
+
+    def test_legacy_ioi_reconciliation_uses_saved_batches_without_rejudging(self):
+        self.contest.format_name = 'ioi16'
+        self.contest.save(update_fields=['format_name'])
+        self.participation.refresh_from_db()
+        self.add_batch(20)
+        self.add_batch(80)
+        sub = self.submission([[(5, 10), (10, 10)], [(20, 40), (40, 40)]])
+        self.cp.hidden_subtasks = '2'
+        self.cp.save()
+        self.participation.recompute_results()
+        self.assertEqual(self.participation.score, 20)
+        public = create_problem('reconcile_public', is_public=True)
+        create_contest_problem(self.contest, public, order=2)
+        output = StringIO()
+        call_command('check_public_contest_scores', stdout=output)
+        self.assertIn('Dry run: 1 checked, 1 differing', output.getvalue())
+        self.participation.refresh_from_db()
+        self.assertEqual(self.participation.score, 20)
+        with patch.object(Submission, 'judge') as judge:
+            call_command('check_public_contest_scores', '--apply', '--contest', self.contest.key, stdout=output)
+            self.participation.refresh_from_db()
+            self.assertEqual(self.participation.score, 100)
+            call_command('check_public_contest_scores', '--apply', stdout=output)
+            self.assertIn('Applied: 1 checked, 0 differing', output.getvalue())
+            judge.assert_not_called()
+        self.assertEqual(Submission.objects.get(pk=sub.pk).points, sub.points)
 
     def test_ioi_timed_scoreboard_keeps_existing_problem_data_and_ignores_time_freeze(self):
         self.add_batch()

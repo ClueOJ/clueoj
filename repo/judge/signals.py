@@ -373,6 +373,9 @@ def contest_submission_update(sender, instance, **kwargs):
 @receiver(post_save, sender='judge.ContestProblem')
 @receiver(post_delete, sender='judge.ContestProblem')
 def conservative_contest_problem_changed(sender, instance, **kwargs):
+    parent = instance._state.fields_cache.get('contest')
+    if parent is not None:
+        parent.__dict__.pop('has_public_problem', None)
     from judge.tasks.conservative import rebuild_active_conservative
     from judge.utils.conservative import invalidate
     if Contest.objects.filter(pk=instance.contest_id, conservative_state__in=('BUILDING', 'ON')).exists():
