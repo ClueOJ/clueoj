@@ -10,7 +10,8 @@ from django.utils.html import format_html
 from django.utils.translation import gettext, gettext_lazy as _, ngettext
 from reversion.admin import VersionAdmin
 
-from judge.models import LanguageLimit, Problem, ProblemClarification, ProblemTranslation, Profile, Solution
+from judge.models import ExamTagProblemPoint, LanguageLimit, Problem, ProblemClarification, ProblemTranslation, \
+    Profile, Solution
 from judge.utils.contest_results import refresh_problem_contests, validate_publication
 from judge.utils.views import NoBatchDeleteMixin
 from judge.utils.problem_mirror import get_mirrorable_source_queryset, validate_mirror_source_for_target
@@ -268,6 +269,15 @@ class ProblemAdmin(NoBatchDeleteMixin, VersionAdmin):
         from judge.tasks import rescore_problem
         transaction.on_commit(rescore_problem.s(problem_id, publicy_changed).delay)
 
+    def _refresh_visibility(self, changed):
+        from judge.signals import queue_exams_snapshot_rebuild
+
+        # Both actions use QuerySet.update(), bypassing Problem.post_save.
+        if ExamTagProblemPoint.objects.filter(problem_id__in=changed, exam_tag__is_public=True,
+                                              problem__is_organization_private=False).exists():
+            queue_exams_snapshot_rebuild()
+        transaction.on_commit(lambda: refresh_problem_contests(changed))
+
     @transaction.atomic
     def make_public_and_update_publish_date(self, request, queryset):
         selected = dict(queryset.select_for_update().order_by('pk').values_list('pk', 'is_public'))
@@ -278,7 +288,7 @@ class ProblemAdmin(NoBatchDeleteMixin, VersionAdmin):
             self.message_user(request, exc.messages[0], messages.ERROR)
             return
         count = Problem.objects.filter(pk__in=selected).update(is_public=True, date=timezone.now())
-        transaction.on_commit(lambda: refresh_problem_contests(changed))
+        self._refresh_visibility(changed)
         for problem_id in selected:
             self._rescore(request, problem_id, True)
 
@@ -293,7 +303,7 @@ class ProblemAdmin(NoBatchDeleteMixin, VersionAdmin):
         selected = dict(queryset.select_for_update().order_by('pk').values_list('pk', 'is_public'))
         changed = [pk for pk, public in selected.items() if public]
         count = Problem.objects.filter(pk__in=selected).update(is_public=False)
-        transaction.on_commit(lambda: refresh_problem_contests(changed))
+        self._refresh_visibility(changed)
         for problem_id in selected:
             self._rescore(request, problem_id, True)
         self.message_user(request, ngettext('%d problem successfully marked as private.',

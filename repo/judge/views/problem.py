@@ -1212,9 +1212,14 @@ class ProblemImportPolygon(PermissionRequiredMixin, TitleMixin, FormView):
 
             exam_points = form.cleaned_data.get('exam_points')
             if exam_points is not None:
-                ExamTagProblemPoint.objects.filter(problem=problem, exam_tag_id__in=tag_ids).update(
-                    points=float(exam_points),
-                )
+                # Existing memberships do not trigger a new m2m add. A bulk
+                # update also bypasses the per-point save signal.
+                from judge.signals import queue_exams_snapshot_rebuild
+
+                points = float(exam_points)
+                links = ExamTagProblemPoint.objects.filter(problem=problem, exam_tag_id__in=tag_ids)
+                if links.exclude(points=points).update(points=points):
+                    queue_exams_snapshot_rebuild()
 
     def post(self, request, *args, **kwargs):
         form = self.get_form()

@@ -1,5 +1,6 @@
 from celery import shared_task
 from django.core.cache import cache
+from django.db import OperationalError
 
 from judge.models import ExamTagProblemPoint, ExamUserProgress, Problem, Submission
 from judge.utils.batch_scoring import scaled_score
@@ -16,6 +17,14 @@ __all__ = (
 
 def _clamp_percent(value):
     return max(0.0, min(100.0, value))
+
+
+def _restore_missing_points(rows):
+    from judge.signals import queue_exams_snapshot_rebuild
+
+    ExamTagProblemPoint.objects.bulk_create(rows, ignore_conflicts=True)
+    # bulk_create bypasses the normal point signals.
+    queue_exams_snapshot_rebuild()
 
 
 def _load_exam_problem_configs(exam_tag_id):
@@ -71,17 +80,10 @@ def _sync_exam_tag_relations_for_problem(problem_id):
     missing_point_exam_tag_ids = through_exam_tag_ids - point_exam_tag_ids
     if missing_point_exam_tag_ids:
         default_points = float(Problem.objects.filter(id=problem_id).values_list('points', flat=True).first() or 0)
-        ExamTagProblemPoint.objects.bulk_create(
-            [
-                ExamTagProblemPoint(
-                    exam_tag_id=exam_tag_id,
-                    problem_id=problem_id,
-                    points=default_points,
-                )
-                for exam_tag_id in missing_point_exam_tag_ids
-            ],
-            ignore_conflicts=True,
-        )
+        _restore_missing_points([
+            ExamTagProblemPoint(exam_tag_id=exam_tag_id, problem_id=problem_id, points=default_points)
+            for exam_tag_id in missing_point_exam_tag_ids
+        ])
 
     return sorted(through_exam_tag_ids | point_exam_tag_ids)
 
@@ -137,17 +139,11 @@ def _sync_exam_tag_relations_for_exam(exam_tag_id):
             .filter(id__in=missing_point_problem_ids)
             .values_list('id', 'points'),
         )
-        ExamTagProblemPoint.objects.bulk_create(
-            [
-                ExamTagProblemPoint(
-                    exam_tag_id=exam_tag_id,
-                    problem_id=problem_id,
-                    points=float(problem_points.get(problem_id, 0) or 0),
-                )
-                for problem_id in missing_point_problem_ids
-            ],
-            ignore_conflicts=True,
-        )
+        _restore_missing_points([
+            ExamTagProblemPoint(exam_tag_id=exam_tag_id, problem_id=problem_id,
+                                points=float(problem_points.get(problem_id, 0) or 0))
+            for problem_id in missing_point_problem_ids
+        ])
 
 
 def _sync_user_exam_progress(user_id, exam_tag_id, problem_configs=None, total_points=None):
@@ -213,9 +209,10 @@ def _sync_exam_progress_for_user_problem(user_id, problem_id):
     return updated
 
 
-@shared_task(bind=True)
-def rebuild_exams_snapshots(self):
-    payload = build_exam_snapshots()
+@shared_task(bind=True, acks_late=True, reject_on_worker_lost=True,
+             autoretry_for=(OSError, OperationalError), retry_backoff=True)
+def rebuild_exams_snapshots(self, revision=None):
+    payload = build_exam_snapshots(revision=revision)
     return payload['summary']['total']
 
 

@@ -5,6 +5,7 @@ import os
 import tempfile
 
 from django.conf import settings
+from django.core.cache import cache
 from django.db.models import Prefetch
 from django.utils import timezone
 
@@ -30,18 +31,44 @@ def exam_detail_path(slug):
     return os.path.join(exams_snapshot_root(), 'detail', f'{slug}.json')
 
 
+def pending_snapshot_key():
+    return f'exams:snapshot:pending:{exams_snapshot_root()}'
+
+
 def _ensure_parent(path):
     os.makedirs(os.path.dirname(path), exist_ok=True)
 
 
 def _atomic_write_json(path, payload):
     _ensure_parent(path)
-    with tempfile.NamedTemporaryFile('w', dir=os.path.dirname(path), delete=False, encoding='utf-8') as tmp:
-        json.dump(payload, tmp, ensure_ascii=False, separators=(',', ':'))
-        tmp.flush()
-        os.fsync(tmp.fileno())
-        tmp_path = tmp.name
-    os.replace(tmp_path, path)
+    tmp = tempfile.NamedTemporaryFile('w', dir=os.path.dirname(path), delete=False, encoding='utf-8')
+    try:
+        with tmp:
+            json.dump(payload, tmp, ensure_ascii=False, separators=(',', ':'))
+            tmp.flush()
+            os.fsync(tmp.fileno())
+        os.replace(tmp.name, path)
+    except BaseException:
+        os.unlink(tmp.name)
+        raise
+
+
+def _read_snapshot(path):
+    try:
+        with open(path, encoding='utf-8') as f:
+            payload = json.load(f)
+    except (FileNotFoundError, ValueError):
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def _publish_if_changed(path, payload):
+    # generated_at belongs to this file, not the most recent build attempt.
+    previous = _read_snapshot(path)
+    if previous and previous.get('generated_at') and previous == dict(payload, generated_at=previous['generated_at']):
+        return previous
+    _atomic_write_json(path, payload)
+    return payload
 
 
 def _status_from_counts(available_count, expected_count):
@@ -73,9 +100,21 @@ def snapshot_build_lock():
             fcntl.flock(lock, fcntl.LOCK_UN)
 
 
-def build_exam_snapshots():
+def build_exam_snapshots(revision=None):
     with snapshot_build_lock():
-        return _build_exam_snapshots()
+        pending = pending_snapshot_key()
+        if revision and cache.get(pending + ':done') == revision:
+            index = load_exam_index_snapshot()
+            if index and index.get('schema_version') == SNAPSHOT_SCHEMA_VERSION:
+                return index
+        # Close this batch BEFORE the first SELECT. Later commits schedule the
+        # next revision even if this worker is still publishing files.
+        if revision is None or cache.get(pending) == revision:
+            cache.delete(pending)
+        index = _build_exam_snapshots()
+        if revision:
+            cache.set(pending + ':done', revision, 86400)
+        return index
 
 
 def _build_exam_snapshots():
@@ -167,9 +206,8 @@ def _build_exam_snapshots():
         'summary': summary,
         'items': items,
     }
-    _atomic_write_json(exams_index_path(), index_payload)
     for slug, payload in detail_entries.items():
-        _atomic_write_json(exam_detail_path(slug), payload)
+        _publish_if_changed(exam_detail_path(slug), payload)
 
     # Remove stale detail snapshots for tags that no longer exist.
     detail_dir = os.path.join(exams_snapshot_root(), 'detail')
@@ -181,23 +219,15 @@ def _build_exam_snapshots():
             stale_path = os.path.join(detail_dir, filename)
             if os.path.isfile(stale_path):
                 os.unlink(stale_path)
-    return index_payload
+    return _publish_if_changed(exams_index_path(), index_payload)
 
 
 def load_exam_index_snapshot():
-    path = exams_index_path()
-    if not os.path.exists(path):
-        return None
-    with open(path, 'r', encoding='utf-8') as f:
-        return json.load(f)
+    return _read_snapshot(exams_index_path())
 
 
 def load_exam_detail_snapshot(slug):
-    path = exam_detail_path(slug)
-    if not os.path.exists(path):
-        return None
-    with open(path, 'r', encoding='utf-8') as f:
-        return json.load(f)
+    return _read_snapshot(exam_detail_path(slug))
 
 
 def load_current_exam_snapshot(slug=None):
