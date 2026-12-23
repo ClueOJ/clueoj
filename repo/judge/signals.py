@@ -5,7 +5,7 @@ from uuid import uuid4
 
 from django.conf import settings
 from django.contrib.flatpages.models import FlatPage
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.utils.translation import gettext as _
 from django.core.cache import cache
 from django.core.cache.utils import make_template_fragment_key
@@ -23,6 +23,18 @@ from judge.tasks import on_new_comment, rebuild_exam_progress_for_exam, rebuild_
     sync_exam_progress_for_user_problem
 from judge.utils.exams import pending_snapshot_key
 from judge.views.register import RegistrationView
+
+
+@receiver(m2m_changed, sender=Problem.banned_judges.through)
+def validate_problem_judge_bans(sender, instance, action, reverse, pk_set, using, **kwargs):
+    if action != 'pre_add' or not pk_set:
+        return
+    # Serialize with root-to-mirror changes, including writes via Judge.banned_problems.
+    problem_ids = pk_set if reverse else [instance.pk]
+    sources = (Problem.objects.using(using).select_for_update().filter(pk__in=problem_ids)
+               .order_by('pk').values_list('mirror_of_id', flat=True))
+    if any(source is not None for source in sources):
+        raise ValidationError(_('Judge bans can only be set on the root problem.'))
 
 
 @receiver(pre_delete, sender=Problem)

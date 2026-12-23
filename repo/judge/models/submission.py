@@ -210,6 +210,26 @@ class Submission(models.Model):
     def is_locked(self):
         return self.locked_after is not None and self.locked_after < timezone.now()
 
+    @property
+    def banned_judges(self):
+        contest = getattr(self, 'contest', None)
+        return self.problem.banned_judges_for(contest.participation if contest else None)
+
+    def _needs_local_restore_for_bans(self):
+        from judge.models import Judge
+
+        # Only restore if a ban removes the last eligible remote and there
+        # is a local judge to use. Busy or offline remotes alone do not count.
+        capable = Judge.objects.filter(online=True, is_disabled=False, is_blocked=False, runtimes=self.language_id)
+        remote = models.Q(is_remote=True, supports_remote_data=True)
+        allowed = ~models.Q(pk__in=self.banned_judges)
+        counts = capable.aggregate(
+            remotes=models.Count('pk', filter=remote),
+            allowed_remotes=models.Count('pk', filter=remote & allowed),
+            allowed_locals=models.Count('pk', filter=models.Q(is_remote=False) & allowed),
+        )
+        return counts['remotes'] > 0 and not counts['allowed_remotes'] and counts['allowed_locals'] > 0
+
     def judge(self, *args, rejudge=False, force_judge=False, rejudge_user=None, ensure_ready_attempt=0, **kwargs):
         from judge.utils.subtask_scoring import require_submission_admission
         if not kwargs.get('cumulative_revision'):
@@ -219,7 +239,12 @@ class Submission(models.Model):
                 return
             wait_for_remote = False
             if getattr(settings, 'STORAGE_ENSURE_READY_ENABLED', False):
-                if type(self).objects.filter(pk=self.pk, status__in=('P', 'G')).exists():
+                # A committed bridge run can stay in QU indefinitely. A late
+                # restore retry must not claim it again or replace its token.
+                claimable = type(self).objects.filter(pk=self.pk).exclude(status__in=('P', 'G')).exclude(
+                    status='QU', batch_scoring__dispatch_id__isnull=False,
+                )
+                if not claimable.exists():
                     return
                 target = self.problem.mirror_root if self.problem.is_mirror and self.problem.mirror_root_id else self.problem
                 retry_cache_key = 'storage:ensure-ready:submission:%s' % self.pk
@@ -233,6 +258,8 @@ class Submission(models.Model):
                     name=selected, is_remote=False).exists()
                 wait_for_remote = (not local_usable and not explicit_local and
                                    can_wait_for_remote_data(self.problem))
+                if wait_for_remote and not selected and self._needs_local_restore_for_bans():
+                    wait_for_remote = False
                 # Missing VDS data can wait for remote bootstrap/availability.
                 # Never trigger a local restore merely because remote is busy.
                 fence_local_access = getattr(settings, 'STORAGE_PLATFORM_ENABLED', False)
@@ -287,21 +314,22 @@ class Submission(models.Model):
                                 transaction.on_commit(lambda: storage_retry_judge_submission.apply_async(
                                     args=[self.pk], kwargs=task_kwargs, countdown=countdown,
                                 ))
-                            fields = ['status']
                             self.status = 'QU'
-                            if kwargs.get('cumulative_revision') is not None:
-                                # Identify a deferred rebuild run independently of a
-                                # judge dispatch token, so obsolete retries can drain it.
-                                self.batch_scoring = {**(self.batch_scoring or {}),
-                                    'cumulative_restore_revision': kwargs['cumulative_revision']}
-                                fields.append('batch_scoring')
-                            type(self).objects.filter(pk=self.pk).exclude(status='AB').update(
-                                **{field: getattr(self, field) for field in fields})
+                            updates = {'status': self.status}
+                            revision = kwargs.get('cumulative_revision')
+                            if revision is not None or (self.batch_scoring or {}).get('dispatch_id'):
+                                # The previous run's token must not reserve a deferred rejudge.
+                                self.batch_scoring = dict(self.batch_scoring or {})
+                                self.batch_scoring.pop('dispatch_id', None)
+                                if revision is not None:
+                                    self.batch_scoring['cumulative_restore_revision'] = revision
+                                updates['batch_scoring'] = self.batch_scoring
+                            claimable.exclude(status='AB').update(**updates)
                             return
                         self.status = 'IE'
                         self.error = _('Problem test data restore did not complete before judging timeout.')
                         self.judged_date = timezone.now()
-                        type(self).objects.filter(pk=self.pk).exclude(status='AB').update(
+                        claimable.exclude(status='AB').update(
                             status=self.status, error=self.error, judged_date=self.judged_date)
                         cache.delete(retry_cache_key)
                         cache.delete(idempotency_cache_key)
@@ -310,7 +338,7 @@ class Submission(models.Model):
                         self.status = 'IE'
                         self.error = _('Problem test data is not ready for judging.')
                         self.judged_date = timezone.now()
-                        type(self).objects.filter(pk=self.pk).exclude(status='AB').update(
+                        claimable.exclude(status='AB').update(
                             status=self.status, error=self.error, judged_date=self.judged_date)
                         cache.delete(idempotency_cache_key)
                         return
@@ -325,10 +353,9 @@ class Submission(models.Model):
                 require_judging_allowed(self.problem_id)
                 storage_claimed = False
                 if getattr(settings, 'STORAGE_ENSURE_READY_ENABLED', False) and not wait_for_remote:
-                    blocked = ('P', 'G') if rejudge or kwargs.get('batch_rejudge') else ('P', 'G', 'AB')
-                    storage_claimed = type(self).objects.filter(pk=self.pk).exclude(status__in=blocked).update(
-                        status='P',
-                    ) == 1
+                    if not (rejudge or kwargs.get('batch_rejudge')):
+                        claimable = claimable.exclude(status='AB')
+                    storage_claimed = claimable.update(status='P') == 1
                     if not storage_claimed:
                         return
                     self.status = 'P'

@@ -117,6 +117,45 @@ class RemoteJudgeSelectionTests(TestCase):
         ContestParticipation.objects.filter(pk=participation.pk).update(virtual=1)
         self.assertContains(self.get_submit(), 'value="%s"' % self.remote.name)
 
+    def test_root_bans_hide_both_kinds_of_judge_and_reject_direct_selection(self):
+        self.root.banned_judges.add(self.local, self.remote)
+        for problem in (self.root, self.mirror):
+            with self.subTest(problem=problem.code):
+                detail = self.client.get(reverse('problem_detail', args=[problem.code]))
+                page = self.get_submit(problem)
+                self.assertCountEqual(page.context_data['form'].fields['language'].queryset, [self.python, self.cpp])
+                for judge, language in ((self.remote, self.python), (self.local, self.cpp)):
+                    self.assertNotContains(detail, '>%s</a>' % judge.name)
+                    self.assertNotContains(page, 'value="%s"' % judge.name)
+                    response = self.client.post(reverse('problem_submit', args=[problem.code]), {
+                        'language': language.pk, 'source': 'print(1)', 'judge': judge.name,
+                    })
+                    self.assertIn('judge', response.context_data['form'].errors)
+        self.assertFalse(Submission.objects.exists())
+        self.assertTrue(self.local.problems.filter(pk=self.root.pk).exists())
+
+    def test_automatic_submission_still_queues_when_all_judges_are_banned(self):
+        self.root.banned_judges.add(self.local, self.remote)
+        self.client.force_login(create_user('ban-submit-user'))
+
+        def accept(packet):
+            return {'name': 'submission-received', 'submission-id': packet['submission-id']}
+
+        with patch('judge.judgeapi.judge_request', side_effect=accept) as dispatch:
+            with self.captureOnCommitCallbacks() as schedule:
+                response = self.client.post(reverse('problem_submit', args=[self.mirror.code]), {
+                    'language': self.python.pk, 'source': 'print(1)',
+                })
+            with self.captureOnCommitCallbacks(execute=True):
+                for callback in schedule:
+                    callback()
+        self.assertEqual(response.status_code, 302)
+        dispatch.assert_called_once()
+        packet = dispatch.call_args.args[0]
+        self.assertFalse(packet['judge-id'])
+        self.assertCountEqual(packet['banned-judges'], [self.local.name, self.remote.name])
+        self.assertEqual(Submission.objects.get(pk=packet['submission-id']).status, 'QU')
+
     def test_user_without_edit_permissions_cannot_select_remote(self):
         self.client.force_login(create_user('remote-selection-user'))
         self.assertNotContains(self.get_submit(), 'value="%s"' % self.remote.name)

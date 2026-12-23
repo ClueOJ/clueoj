@@ -743,7 +743,7 @@ class ContestParticipation(models.Model):
     @property
     def submission_banned_judges(self):
         if self.live or self.spectate:
-            return self.contest.banned_judges.all()
+            return Judge.objects.filter(contest=self.contest_id)
         return Judge.objects.none()
 
     @cached_property

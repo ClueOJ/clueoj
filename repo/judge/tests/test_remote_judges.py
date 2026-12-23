@@ -6,10 +6,12 @@ from django.db.migrations.executor import MigrationExecutor
 from django.test import RequestFactory, TestCase, TransactionTestCase, override_settings
 
 from judge.admin.runtime import JudgeAdmin
+from judge.bridge.django_handler import DjangoHandler
 from judge.bridge.judge_handler import JudgeHandler
 from judge.bridge.judge_list import DeferredSubmission, JudgeList
 from judge.judge_priority import REJUDGE_PRIORITY
-from judge.models import Judge, Language, Problem, ProblemDataManifest, StorageProblemUsage, Submission
+from judge.models import (Judge, Language, Problem, ProblemDataManifest, StorageProblemUsage, Submission,
+                          SubmissionSource)
 from judge.models.tests.util import create_problem, create_user
 from judge.utils.remote_data import CAPABILITY, manifest_digest
 
@@ -43,6 +45,42 @@ class RemoteJudgeRoutingTests(TestCase):
 
     def submission(self, problem):
         return Submission.objects.create(problem=problem, user=self.user.profile, language=self.language)
+
+    @override_settings(STORAGE_ENSURE_READY_ENABLED=True, STORAGE_PLATFORM_ENABLED=False)
+    @patch('judge.models.submission._problem_data_local_usable', return_value=True)
+    def test_banned_judges_stay_excluded_on_queue_retry_until_new_dispatch(self, local_data):
+        self.root.banned_judges.add(self.local, self.remote)
+        submission = self.submission(self.mirror)
+        SubmissionSource.objects.create(submission=submission, source='print(1)')
+        local, remote = self.handler(self.local), self.handler(self.remote)
+        local.submit, remote.submit = Mock(), Mock()
+        bridge = object.__new__(DjangoHandler)
+        bridge.judges = JudgeList()
+        bridge.judges.judges.update((local, remote))
+        with patch('judge.judgeapi.judge_request', side_effect=bridge.on_submission) as send:
+            with self.captureOnCommitCallbacks(execute=True):
+                submission.judge()
+            submission.refresh_from_db()
+            self.assertEqual(submission.status, 'QU')
+            token = submission.batch_scoring['dispatch_id']
+            self.assertEqual(bridge.judges.dispatch_ids[submission.pk], token)
+            self.root.banned_judges.remove(self.remote)
+            with self.captureOnCommitCallbacks(execute=True):
+                submission.judge(force_judge=True, ensure_ready_attempt=1)
+            send.assert_called_once()
+            bridge.judges.retry_queued()
+            self.assertIn(submission.pk, bridge.judges.node_map)
+            local.submit.assert_not_called()
+            remote.submit.assert_not_called()
+
+            bridge.judges.abort(submission.pk)
+            Submission.objects.filter(pk=submission.pk).update(status='AB')
+            with self.captureOnCommitCallbacks(execute=True):
+                submission.judge(rejudge=True)
+            self.assertNotEqual(send.call_args.args[0]['dispatch-id'], token)
+            self.assertEqual(send.call_args.args[0]['banned-judges'], [self.local.name])
+            local.submit.assert_not_called()
+            remote.submit.assert_called_once()
 
     @patch('judge.models.problem_data.problem_data_storage.exists', return_value=False)
     def test_selection_reads_one_mirror_and_checks_local_files_once_for_the_fleet(self, exists):
