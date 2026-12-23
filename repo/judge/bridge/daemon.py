@@ -6,7 +6,7 @@ from functools import partial
 from django.conf import settings
 from django.db import connections
 
-from judge.bridge import queue_timing
+from judge.bridge import queue_timing, usage_spool
 from judge.bridge.django_handler import DjangoHandler
 from judge.bridge.judge_handler import JudgeHandler
 from judge.bridge.judge_list import JudgeList
@@ -35,6 +35,7 @@ def judge_daemon():
                           max_connections=settings.BRIDGED_MAX_JUDGE_CONNECTIONS)
     django_server = Server(settings.BRIDGED_DJANGO_ADDRESS, partial(DjangoHandler, judges=judges))
 
+    usage_spool.start()
     queue_timing.start()
     threading.Thread(target=django_server.serve_forever).start()
     threading.Thread(target=judge_server.serve_forever).start()
@@ -55,3 +56,4 @@ def judge_daemon():
         django_server.shutdown()
         judge_server.shutdown()
         queue_timing.stop()
+        usage_spool.stop()

@@ -1,0 +1,9 @@
+# Layer after docker-compose.queue.yml. Keep this generation across normal restarts.
+services:
+  bridged:
+    entrypoint: ["python3", "manage.py", "runbridged"]
+    stop_grace_period: 12s
+    environment:
+      BRIDGE_USAGE_MODE: ${BRIDGE_USAGE_MODE:?Set events after reconciling the existing generation}
+      BRIDGE_USAGE_GENERATION: ${BRIDGE_USAGE_GENERATION:?Missing usage generation}
+      BRIDGE_USAGE_DB: /run/clue-queue/usage.sqlite3

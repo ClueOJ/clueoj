@@ -8,7 +8,6 @@ from judge.models.exam import ExamOfflineAttempt, ExamOfflineAttemptProblem, Exa
 from judge.models.exam import ExamCategory, ExamHostLocation, ExamProvince, ExamScoreMilestone, ExamTag, \
     ExamTagProblemPoint, ExamUserProgress
 from judge.models.external_judge import ExternalJudgeConfig, ExternalProblem, ExternalSubmission
-from judge.models.judging_usage import JudgingUsageDaily
 from judge.models.interface import BlogPost, BlogVote, MiscConfig, NavigationBar, PinnedProblem, SiteContentSettings, \
     validate_regex
 from judge.models.invocation import ProblemInvocation, ProblemInvocationItem, ProblemInvocationSource

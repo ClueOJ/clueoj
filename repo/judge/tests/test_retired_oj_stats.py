@@ -1,16 +1,19 @@
+from django.apps import apps
+from django.core.management import get_commands
 from django.db import connection
 from django.test import Client, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import NoReverseMatch, Resolver404, resolve, reverse
 
 from judge.models import Problem, Submission
-from judge.models.tests.util import create_contest, create_user
+from judge.models.tests.util import create_contest, create_organization, create_user
 
 
 @override_settings(VNOJ_IGNORED_ORGANIZATION_SUBDOMAINS=['testserver'])
 class RetiredOJStatsTests(TestCase):
     @classmethod
     def setUpTestData(cls):
+        cls.org = create_organization('retired-stats')
         cls.member = create_user('stats-member')
         cls.admin = create_user('stats-admin', is_staff=True, is_superuser=True)
 
@@ -49,8 +52,42 @@ class RetiredOJStatsTests(TestCase):
                 page = self.client.get(reverse('status_all'))
                 self.assertNotContains(page, '/status/oj/')
                 self.assertContains(page, 'href="%s"' % reverse('runtime_list'))
-                for name in ('admin_tools', 'status_storage', 'status_judging_usage', 'status_test_data_usage'):
+                self.assertNotContains(page, '/judging-usage/')
+                for name in ('admin_tools', 'status_storage', 'status_test_data_usage'):
                     self.assertContains(page, 'href="%s"' % reverse(name), count=int(user.is_superuser))
+
+    def test_judging_reports_and_backfill_are_retired(self):
+        self.assertNotIn('backfill_judging_usage', get_commands())
+        with self.assertRaises(LookupError):
+            apps.get_model('judge', 'JudgingUsageDaily')
+        for name, args, path in (
+            ('status_judging_usage', [], '/status/judging-usage'),
+            ('organization_judging_usage', [self.org.slug], '/organization/%s/judging-usage' % self.org.slug),
+        ):
+            with self.assertRaises(NoReverseMatch):
+                reverse(name, args=args)
+            for suffix in ('', '/'):
+                with self.assertRaises(Resolver404):
+                    resolve(path + suffix)
+                for user in (None, self.member, self.admin):
+                    client = Client()
+                    if user:
+                        client.force_login(user)
+                    with self.subTest(name=name, suffix=suffix, user=user):
+                        with CaptureQueriesContext(connection) as queries:
+                            self.assertEqual(client.get(path + suffix, {'start': '2026-01-01'}).status_code, 404)
+                        self.assertFalse(any('judge_judgingusagedaily' in q['sql'].lower() for q in queries))
+
+    def test_organization_keeps_test_data_but_no_judging_links(self):
+        for user in (self.member, self.admin):
+            self.client.force_login(user)
+            report = reverse('organization_test_data_usage', args=[self.org.slug])
+            page = self.client.get(reverse('organization_home', args=[self.org.slug]))
+            self.assertNotContains(page, '/judging-usage/')
+            if user.is_superuser:
+                self.assertContains(page, report)
+            else:
+                self.assertNotContains(page, report)
 
     def test_contest_statistics_still_render(self):
         contest = create_contest('stats', is_visible=True)

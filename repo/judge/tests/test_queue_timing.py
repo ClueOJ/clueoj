@@ -35,7 +35,8 @@ class TimingTests(unittest.TestCase):
         run = self.run_info()
         run.started(2)
         run.started(2.2)
-        with patch.object(timing.time, 'monotonic', return_value=4), patch.object(timing.time, 'time', return_value=1004):
+        with patch.object(timing.time, 'monotonic', return_value=4), \
+                patch.object(timing.time, 'time', return_value=1004):
             run.complete(3.5)
             run.complete(3.7)
         self.assertEqual(timing._events.get_nowait(), (1004, 'test', 500, 500, 1500, 4000, 2000))
