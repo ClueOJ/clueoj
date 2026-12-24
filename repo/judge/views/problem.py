@@ -390,12 +390,13 @@ class ProblemList(QueryStringSortMixin, TitleMixin, SolvedProblemMixin, ListView
     template_name = 'problem/list.html'
     paginate_by = 50
     prioritize_pinned = False
+    show_submission_count = False
     distinct_problem_filter = False
     unpinned_position = PinnedProblem.MAX_COUNT + 1
-    sql_sort = frozenset(('points', 'ac_rate', 'user_count', 'code', 'date'))
+    sql_sort = frozenset(('points', 'ac_rate', 'submission_count', 'user_count', 'code', 'date'))
     manual_sort = frozenset(('name', 'group', 'solved', 'type', 'editorial'))
     all_sorts = sql_sort | manual_sort
-    default_desc = frozenset(('points', 'ac_rate', 'user_count'))
+    default_desc = frozenset(('points', 'ac_rate', 'submission_count', 'user_count'))
     # Default sort by date
     default_sort = '-date'
 
@@ -536,6 +537,7 @@ class ProblemList(QueryStringSortMixin, TitleMixin, SolvedProblemMixin, ListView
         context['completed_problem_ids'] = self.get_completed_problems()
         context['attempted_problems'] = self.get_attempted_problems()
         context['unpinned_position'] = self.unpinned_position
+        context['show_submission_count'] = self.show_submission_count
         context['show_pin_column'] = (self.prioritize_pinned and not self.request.user.is_authenticated and
                                       any(problem.pin_position < self.unpinned_position
                                           for problem in context['problems']))
@@ -582,6 +584,7 @@ class ProblemList(QueryStringSortMixin, TitleMixin, SolvedProblemMixin, ListView
 
         # This actually copies into the instance dictionary...
         self.all_sorts = set(self.all_sorts)
+        self.all_sorts.discard('ac_rate' if self.show_submission_count else 'submission_count')
         if not self.show_types:
             self.all_sorts.discard('type')
 

@@ -15,6 +15,7 @@ from django.utils import timezone
 from judge.caching import user_completed_cache_key
 from judge.models import (ExamOfflineAttempt, ExamOfflineAttemptProblem, ExamOfflineSubmission,
                           ExamTag, Profile, Submission)
+from judge.utils.submission_counts import refresh_submission_counts
 
 
 def active_attempt(user_id):
@@ -58,6 +59,8 @@ def reveal_attempt(user_id, attempt_id):
         from judge.tasks.exam_offline import refresh_offline_progress
         def published():
             cache.delete_many([user_completed_cache_key(user_id), 'user_attempted:%s' % user_id])
+            problem_ids = Submission.objects.filter(pk__in=submission_ids).order_by().values('problem_id')
+            refresh_submission_counts(problem_ids)
             refresh_offline_progress.delay(attempt.id)
         transaction.on_commit(published)
         return attempt

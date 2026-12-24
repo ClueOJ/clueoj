@@ -5,13 +5,14 @@ import zipfile
 from django.core.files.base import ContentFile
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
 from judge.forms import ProblemEditForm
 from judge.models import ContestParticipation, ExternalProblem, Language, LanguageLimit, Organization, Problem, ProblemData, \
-    ProblemTestCase as ProblemTestCaseModel
+    ProblemTestCase as ProblemTestCaseModel, Submission
 from judge.models.problem import ProblemTestcaseAccess, disallowed_characters_validator
 from judge.models.tests.util import CommonDataMixin, create_contest, create_contest_participation, \
     create_contest_problem, create_organization, create_problem, create_problem_type, create_solution, \
@@ -165,6 +166,45 @@ class ProblemTestCase(CommonDataMixin, TestCase):
             self.assertEqual(memory_limit, 131072)
         for common_name, time_limit in self.basic_problem.language_time_limit:
             self.assertEqual(time_limit, 100)
+
+    def test_submission_count_tracks_attempts_and_profile_listing(self):
+        problem = self.basic_problem
+        profile = self.users['normal'].profile
+        language = Language.get_python3()
+        queued = Submission.objects.create(problem=problem, user=profile, language=language)
+        failed = Submission.objects.create(problem=problem, user=profile, language=language, status='CE', result='CE')
+        Submission.objects.create(problem=problem, user=profile, language=language, offline_hidden=True)
+
+        # The problem instance predates the submissions. Saving it must leave the live count intact.
+        problem.save()
+        problem.refresh_from_db()
+        self.assertEqual(problem.submission_count, 2)
+
+        queued.status, queued.result = 'D', 'WA'
+        queued.save(update_fields=['status', 'result'])
+        with transaction.atomic():
+            Submission.objects.create(problem=problem, user=profile, language=language)
+            transaction.set_rollback(True)
+        problem.refresh_from_db()
+        self.assertEqual(problem.submission_count, 2)
+
+        with self.captureOnCommitCallbacks(execute=True):
+            failed.delete()
+        problem.refresh_from_db()
+        self.assertEqual(problem.submission_count, 1)
+
+        with self.captureOnCommitCallbacks(execute=True):
+            profile.is_unlisted = True
+            profile.save(update_fields=['is_unlisted'])
+        Submission.objects.create(problem=problem, user=profile, language=language)
+        problem.refresh_from_db()
+        self.assertEqual(problem.submission_count, 0)
+
+        with self.captureOnCommitCallbacks(execute=True):
+            profile.is_unlisted = False
+            profile.save()
+        problem.refresh_from_db()
+        self.assertEqual(problem.submission_count, 2)
 
     def test_basic_problem_methods(self):
         self.assertTrue(self.basic_problem.is_editor(self.users['normal'].profile))

@@ -121,7 +121,7 @@ urlpatterns = [
     path('', include('social_django.urls')),
 
     path('problems', include([
-        path('/', problem.ProblemList.as_view(prioritize_pinned=True), name='problem_list'),
+        path('/', problem.ProblemList.as_view(prioritize_pinned=True, show_submission_count=True), name='problem_list'),
         path('/random/', problem.RandomProblem.as_view(), name='problem_random'),
         path('/suggest_list/', problem.SuggestList.as_view(), name='problem_suggest_list'),
         path('/suggest', problem.ProblemSuggest.as_view(), name='problem_suggest'),
