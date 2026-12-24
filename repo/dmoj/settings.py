@@ -376,8 +376,13 @@ INSTALLED_APPS += (
     'django_cleanup.apps.CleanupConfig',
 )
 
+# Per Django host, the exclusive upper date for anonymous calendar shortcuts.
+# Empty disables the middleware. See docs/streak-calendar.md.
+STREAK_CALENDAR_EARLY_404 = {}
+
 MIDDLEWARE = (
     'judge.middleware.ShortCircuitMiddleware',
+    'judge.streak_calendar.StreakCalendarMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.locale.LocaleMiddleware',
