@@ -27,11 +27,12 @@ from judge.models import (ContestProblem, Language, Problem, Submission, Submiss
                           StreakEpoch, StreakEvent, StreakProgress, ExamTag)
 from judge.models.tests.util import (CommonDataMixin, create_problem, create_contest, create_contest_participation,
                                      create_user)
+from judge.streak_calendar import _calendar_cache
 from judge.tasks.streaks import drain_streak_work
 from judge.utils.streaks import (consume_best_snapshot, prepare_streak_run, record_completion, process_event,
                                 public_summary, public_summary_map, leaderboard_annotations, score_decimal,
                                 streak_day, STREAK_TIMEZONE_NAME, publish_offline_streaks)
-from judge.views.streaks import _calendar_cache, build_calendar
+from judge.views.streaks import build_calendar
 
 
 class AchievementMixin:

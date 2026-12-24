@@ -1,6 +1,5 @@
 from datetime import date, timedelta
 
-from django.core.cache.backends.locmem import LocMemCache
 from django.core.paginator import Paginator
 from django.db.models import Exists, F, OuterRef
 from django.http import Http404
@@ -11,14 +10,10 @@ from django.utils.functional import SimpleLazyObject, cached_property
 from django.utils.translation import gettext as _
 from django.views.decorators.cache import never_cache
 
-from judge.middleware import FinalNotFoundResponse
-from judge.models import Profile, StreakContribution, StreakEpoch, StreakEvent, StreakRun, Submission
+from judge.models import Profile, StreakContribution, StreakEvent, StreakRun, Submission
+from judge.streak_calendar import calendar_selection, first_streak_day, no_streak_data
 from judge.utils.streaks import STREAK_TIMEZONE_NAME, enabled, results_published, streak_day, uses_dispatch_best
 from judge.views.user import UserPage
-
-
-# The cutover is a one-time operation. Cache only the calendar's read-side date.
-_calendar_cache = LocMemCache('streak-calendar-epoch', {})
 
 
 def build_calendar(year, today, runs):
@@ -59,29 +54,12 @@ class UserStreakPage(UserPage):
 
     @cached_property
     def calendar_selection(self):
-        today = self.calendar_today
-        try:
-            year = int(self.request.GET.get('year', today.year))
-        except ValueError:
-            year = today.year
-        year = max(1971, min(today.year, year))
-        try:
-            selected = date.fromisoformat(self.request.GET.get('day', ''))
-        except ValueError:
-            selected = None
-        if selected and (selected.year != year or selected > today):
-            selected = None
-        return year, selected
+        query = self.request.GET
+        return calendar_selection(query.get('year', self.calendar_today.year), query.get('day', ''), self.calendar_today)
 
     @cached_property
     def first_streak_day(self):
-        first_day = _calendar_cache.get('first_day')
-        if first_day is None:
-            started_at = StreakEpoch.objects.filter(pk=1).values_list('started_at', flat=True).first()
-            if started_at is not None:
-                first_day = streak_day(started_at)
-                _calendar_cache.set('first_day', first_day, timeout=300)
-        return first_day
+        return first_streak_day()
 
     def dispatch(self, request, *args, **kwargs):
         if not enabled():
@@ -89,7 +67,7 @@ class UserStreakPage(UserPage):
         year, selected = self.calendar_selection
         first_day = self.first_streak_day
         if first_day and (year < first_day.year or (selected and selected < first_day)):
-            return FinalNotFoundResponse(_('No streak data yet'), content_type='text/plain; charset=utf-8')
+            return no_streak_data()
         # Check visibility before UserPage converts a missing user to its friendly message.
         # Neither hidden submissions nor a mere pending publication should set this badge.
         pending = StreakContribution.objects.filter(user=OuterRef('pk'), day_due_at__isnull=False)
