@@ -16,3 +16,21 @@ location = /accounts/login/ {
     }
     try_files "" @uwsgi;
 }
+
+# Old ticket -> login -> ticket links can also reach the form directly.
+# Match the raw URI so extra or duplicate outer arguments stay with Django.
+location = /tickets/new {
+    absolute_redirect off;
+    set $issue_ticket_request "$request_method:$request_uri";
+    if ($issue_ticket_request ~ "(?x)
+        ^(?:GET|HEAD):/tickets/new[?]issue_url=
+        (?i:https?%3a(?:/|%2f){2}(?:oj\.clue\.edu\.vn|oj\.clue\.id\.vn|clue\.id\.vn))
+        (?:/|%2[Ff])accounts(?:/|%2[Ff])login(?:/|%2[Ff])%3[Ff]next%3[Dd]
+        (?:/|%(?:25)?2[Ff])tickets(?:/|%(?:25)?2[Ff])new%253[Ff]issue_url%253[Dd][^&;]+$
+    ") {
+        add_header Cache-Control "private, no-store" always;
+        add_header Referrer-Policy no-referrer always;
+        return 302 /tickets/new;
+    }
+    try_files "" @uwsgi;
+}

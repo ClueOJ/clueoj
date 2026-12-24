@@ -52,24 +52,34 @@ slashes and query strings. For HTTPS requests, expect 404 with no
 upstream address or upstream status in the access log. Verify that `/status/`
 still lists judges. Keep any existing HTTP-to-HTTPS redirects in place.
 
-## Recursive issue links on the login page
+## Recursive issue links on the login and ticket pages
 
 In each ClueOJ virtual host that uses `@uwsgi`, add this include at server
-scope alongside the metadata include. If `location = /accounts/login/` already
-exists, merge the guard into that location. Preserve the host's HTTPS checks,
-rate limits and upstream settings.
+scope alongside the metadata include. If the host already includes this file,
+update it in place. Merge any existing exact locations for `/accounts/login/`
+or `/tickets/new` with the corresponding guards. Preserve the host's HTTPS
+checks, rate limits and upstream settings.
 
 ```nginx
 include /etc/nginx/conf.d/clueoj-issue-login.inc;
 ```
 
-The guard redirects GET and HEAD requests that contain a second nested
-login and ticket link on a listed OJ domain. The fixed destination is
-`/accounts/login/?next=/tickets/new`. Users can enter the issue URL manually.
-POST requests and ordinary login links continue to `@uwsgi`.
+Old links with a second ticket nested through an OJ login page can exceed
+the uWSGI request limit before Django receives them. The guards return a
+302 for recognized GET and HEAD requests on the listed OJ domains.
+
+| Entry point | Fixed destination |
+| --- | --- |
+| `/accounts/login/` with a nested ticket in `next` | `/accounts/login/?next=/tickets/new` |
+| `/tickets/new` with a login leading back to another ticket in `issue_url` | `/tickets/new` |
+
+The clean form lets users enter the issue URL manually. Django still handles
+authentication. POST requests, single ticket links and ticket queries with
+extra or duplicate parameters continue to the application.
 
 Run `python3 nginx/tests/test_issue_login.py` from the repository root on
 a machine with Nginx installed. Run `nginx -t` in the container before
-reloading. Verify that a nested link returns a 302 with no upstream address
-and `Referrer-Policy: no-referrer`, then opens the login page. Also check
-ordinary login and a single report link.
+reloading. Check both entry points for the exact relative destination,
+`Cache-Control: private, no-store`, `Referrer-Policy: no-referrer` and an empty
+upstream address. Follow the redirects to the login page or the clean form.
+Also check ordinary login, a single report link and a problem ticket.
