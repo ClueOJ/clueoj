@@ -3,13 +3,14 @@ import hmac
 import json
 import secrets
 import struct
+from functools import partial
 
 import pyotp
 import webauthn
 from django.conf import settings
 from django.contrib.auth.models import User
 from django.core.validators import RegexValidator
-from django.db import models
+from django.db import models, router, transaction
 from django.db.models import Max, Q, Sum
 from django.urls import reverse
 from django.utils import timezone
@@ -27,6 +28,7 @@ from judge.models.runtime import Language
 from judge.ratings import rating_class
 from judge.utils.float_compare import float_compare_equal
 from judge.utils.organization import default_paid_until, organization_today
+from judge.utils.submission_counts import refresh_profile_submission_counts
 from judge.utils.two_factor import webauthn_decode
 
 __all__ = ['Organization', 'Profile', 'OrganizationRequest', 'WebAuthnCredential']
@@ -355,7 +357,6 @@ class Profile(models.Model):
     _pp_table = [pow(settings.DMOJ_PP_STEP, i) for i in range(settings.DMOJ_PP_ENTRIES)]
 
     def calculate_points(self, table=_pp_table, *, rebuilding_problem=None):
-        from django.db import transaction
         with transaction.atomic():
             current = type(self).objects.select_for_update().get(pk=self.pk)
             self.points, self.problem_count, self.performance_points = (
@@ -470,6 +471,22 @@ class Profile(models.Model):
         return False
 
     check_totp_code.alters_data = True
+
+    def save(self, force_insert=False, force_update=False, using=None, update_fields=None):
+        if update_fields is not None:
+            update_fields = frozenset(update_fields)
+        writes_listing = ('is_unlisted' in self.__dict__ if update_fields is None
+                          else 'is_unlisted' in update_fields)
+        if self._state.adding or not writes_listing:
+            return super().save(force_insert, force_update, using, update_fields)
+
+        using = using or router.db_for_write(type(self), instance=self)
+        with transaction.atomic(using=using):
+            was_unlisted = (type(self).objects.using(using).select_for_update().filter(pk=self.pk)
+                            .values_list('is_unlisted', flat=True).first())
+            super().save(force_insert, force_update, using, update_fields)
+            if was_unlisted is not None and was_unlisted != self.is_unlisted:
+                transaction.on_commit(partial(refresh_profile_submission_counts, self.pk, using=using), using=using)
 
     def ban_user(self, reason):
         self.ban_reason = reason

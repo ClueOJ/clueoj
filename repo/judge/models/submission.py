@@ -5,7 +5,7 @@ import uuid
 from django.conf import settings
 from django.core.cache import cache
 from django.core.exceptions import ObjectDoesNotExist
-from django.db import models, transaction
+from django.db import models, router, transaction
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.functional import cached_property
@@ -140,7 +140,11 @@ class Submission(models.Model):
                 fields = {f.name for f in self._meta.concrete_fields
                           if not f.primary_key and f.attname not in self.get_deferred_fields()}
             kwargs['update_fields'] = set(fields) - {'offline_hidden'}
-        with transaction.atomic():
+        using = kwargs.get('using') or router.db_for_write(type(self), instance=self)
+        with transaction.atomic(using=using):
+            if self._state.adding and not self.offline_hidden:
+                # Already-finished inserts also serialize with counter refreshes.
+                Problem.objects.using(using).select_for_update().values_list('pk', flat=True).get(pk=self.problem_id)
             return super().save(*args, **kwargs)
 
     @classmethod

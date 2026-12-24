@@ -1,5 +1,6 @@
 import errno
 import os
+from functools import partial
 from typing import Optional
 from uuid import uuid4
 
@@ -10,6 +11,7 @@ from django.utils.translation import gettext as _
 from django.core.cache import cache
 from django.core.cache.utils import make_template_fragment_key
 from django.db import transaction
+from django.db.models import Exists, F
 from django.db.models.signals import m2m_changed, post_delete, post_save, pre_delete, pre_save
 from django.dispatch import receiver
 from registration.models import RegistrationProfile
@@ -22,6 +24,7 @@ from judge.models import BlogPost, Comment, Contest, ContestAnnouncement, Contes
 from judge.tasks import on_new_comment, rebuild_exam_progress_for_exam, rebuild_exams_snapshots, \
     sync_exam_progress_for_user_problem
 from judge.utils.exams import pending_snapshot_key
+from judge.utils.submission_counts import refresh_profile_submission_counts, refresh_submission_counts
 from judge.views.register import RegistrationView
 
 
@@ -110,6 +113,9 @@ def _exam_tag_ids_for_problem(problem_id):
 
 @receiver(post_save, sender=Problem)
 def problem_update(sender, instance, **kwargs):
+    if kwargs.get('raw'):
+        using = kwargs['using']
+        transaction.on_commit(partial(refresh_submission_counts, [instance.pk], using=using), using=using)
     if hasattr(instance, '_updating_stats_only'):
         return
     old_code = getattr(instance, '_organization_rename_old_code', None)
@@ -243,6 +249,9 @@ def problem_organizations_changed(sender, instance, action, reverse, pk_set, usi
 
 @receiver(post_save, sender=Profile)
 def profile_update(sender, instance, **kwargs):
+    if kwargs.get('raw') and not kwargs['created']:
+        using = kwargs['using']
+        transaction.on_commit(partial(refresh_profile_submission_counts, instance.pk, using=using), using=using)
     if hasattr(instance, '_updating_stats_only'):
         return
 
@@ -333,6 +342,17 @@ def post_update(sender, instance, **kwargs):
                        for engine in EFFECTIVE_MATH_ENGINES])
 
 
+@receiver(post_save, sender=Submission)
+def submission_count_on_save(sender, instance, created, raw, using, **kwargs):
+    if raw:
+        transaction.on_commit(partial(refresh_submission_counts, [instance.problem_id], using=using), using=using)
+    elif created and not instance.offline_hidden:
+        listed_user = Profile.objects.using(using).filter(pk=instance.user_id, is_unlisted=False)
+        Problem.objects.using(using).filter(Exists(listed_user), pk=instance.problem_id).update(
+            submission_count=F('submission_count') + 1,
+        )
+
+
 @receiver(post_delete, sender=Submission)
 def submission_delete(sender, instance, **kwargs):
     finished_submission(instance)
@@ -340,6 +360,8 @@ def submission_delete(sender, instance, **kwargs):
     instance.user.calculate_points()
     instance.problem._updating_stats_only = True
     instance.problem.update_stats()
+    using = kwargs['using']
+    transaction.on_commit(partial(refresh_submission_counts, [instance.problem_id], using=using), using=using)
     if _exam_tag_ids_for_problem(instance.problem_id):
         sync_exam_progress_for_user_problem.delay(instance.user_id, instance.problem_id)
 

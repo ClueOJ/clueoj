@@ -6149,6 +6149,10 @@ msgstr "Dạng"
 msgid "%% AC"
 msgstr ""
 
+#: templates/problem/list.html:181
+msgid "Subs"
+msgstr "Lượt nộp"
+
 #: templates/problem/list.html:188
 msgid "# AC"
 msgstr ""

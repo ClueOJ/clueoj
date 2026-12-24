@@ -9,7 +9,7 @@
         }
 
         // Numeric columns are center-aligned
-        &.solved, &.points, &.ac-rate, &.editorial, &.users {
+        &.solved, &.points, &.ac-rate, &.submission-count, &.editorial, &.users {
             padding: 0 10px;
             white-space: nowrap;
         }
@@ -396,7 +396,7 @@ ul.problem-list {
 }
 
 @media (max-width: 450px) {
-    #problem-table tr .ac-rate {
+    #problem-table tr .ac-rate, #problem-table tr .submission-count {
         display: none;
     }
 }

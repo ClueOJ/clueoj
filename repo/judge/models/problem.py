@@ -20,6 +20,7 @@ from judge.models.problem_data import LockedTestDataQuerySet, problem_data_stora
 from judge.models.profile import Organization, Profile
 from judge.models.runtime import Judge, Language
 from judge.user_translations import gettext as user_gettext
+from judge.utils.submission_counts import COUNTED_SUBMISSIONS
 from judge.utils.url import get_absolute_pdf_url
 
 __all__ = ['ProblemGroup', 'ProblemType', 'Problem', 'ProblemTranslation', 'ProblemClarification', 'License',
@@ -241,6 +242,7 @@ class Problem(models.Model):
     user_count = models.IntegerField(verbose_name=_('number of users'), default=0,
                                      help_text=_('The number of users who solved the problem.'))
     ac_rate = models.FloatField(verbose_name=_('solve rate'), default=0)
+    submission_count = models.PositiveIntegerField(default=0, editable=False)
     is_full_markup = models.BooleanField(verbose_name=_('allow full markdown access'), default=False)
     submission_source_visibility_mode = models.CharField(verbose_name=_('submission source visibility'), max_length=1,
                                                          default=SubmissionSourceAccess.FOLLOW,
@@ -639,7 +641,7 @@ class Problem(models.Model):
         return self.submission_source_visibility_mode
 
     def update_stats(self):
-        all_queryset = self.submission_set.filter(user__is_unlisted=False, offline_hidden=False)
+        all_queryset = self.submission_set.filter(COUNTED_SUBMISSIONS)
         ac_queryset = all_queryset.filter(points__gte=self.points, result='AC')
         self.user_count = ac_queryset.values('user').distinct().count()
         submissions = all_queryset.count()
@@ -781,10 +783,10 @@ class Problem(models.Model):
                 if fields is None:
                     fields = {f.name for f in self._meta.concrete_fields if not f.primary_key and
                               f.attname not in self.get_deferred_fields()}
-                # Lifecycle fields belong to the superuser service. A stale
-                # statement edit or update_stats must never turn scoring off.
+                # Scoring lifecycle and submission counts have their own writers.
                 kwargs['update_fields'] = {
-                    name for name in fields if not name.startswith('subtask_score_') and name != 'is_locked'
+                    name for name in fields if not name.startswith('subtask_score_')
+                    and name not in ('is_locked', 'submission_count')
                 }
                 # Reuse the locked row. A full form save often writes every
                 # field even when only the problem statement changed.
@@ -824,6 +826,7 @@ class Problem(models.Model):
         if is_clone:
             if not self.is_manually_managed:
                 self.is_locked = False
+            self.submission_count = 0
             self.subtask_score_state = 'OFF'
             self.subtask_score_revision = 0
             self.subtask_score_config = {}

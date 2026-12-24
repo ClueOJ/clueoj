@@ -140,6 +140,29 @@ class PinnedProblemTests(TestCase):
         response = self.client.get(self.list_url, {'search': self.problems[0].code})
         self.assertEqual(self.problem_codes(response), [self.problems[0].code])
 
+    def test_submission_count_column_sorts_after_pins_before_pagination(self):
+        most, next_most = self.problems[:2]
+        pinned = self.problems[-1]
+        self.pin(pinned)
+        language = Language.get_python3()
+        for problem in (most, most, next_most):
+            Submission.objects.create(problem=problem, user=self.user.profile, language=language)
+
+        response = self.client.get(self.list_url, HTTP_ACCEPT_LANGUAGE='en')
+        header = html.fromstring(response.content).xpath('//th[@class="submission-count"]/a')[0]
+        self.assertEqual(header.text_content(), 'Subs')
+        self.assertEqual(header.get('href'), self.list_url + '?order=-submission_count')
+
+        descending = self.client.get(self.list_url, {'order': '-submission_count'})
+        self.assertEqual(self.problem_codes(descending)[:3], [pinned.code, most.code, next_most.code])
+        self.assertEqual([row.xpath('./td[@class="submission-count"]/text()')[0]
+                          for row in self.problem_rows(descending)[:3]], ['0', '2', '1'])
+        ascending = self.client.get(self.list_url, {'order': 'submission_count'})
+        self.assertEqual(self.problem_codes(ascending)[0], pinned.code)
+        self.assertEqual(self.problem_codes(ascending)[-1], next_most.code)
+        page_two = self.client.get(self.list_url, {'order': 'submission_count', 'page': 2})
+        self.assertEqual(self.problem_codes(page_two), [most.code])
+
     def test_type_filter_counts_a_pinned_problem_once(self):
         first_type = ProblemType.objects.create(name='pin_type_first', full_name='First type')
         second_type = ProblemType.objects.create(name='pin_type_second', full_name='Second type')

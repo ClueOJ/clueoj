@@ -206,6 +206,8 @@ class OfflineExamTests(CommonDataMixin, TestCase):
         from judge.utils.problems import user_completed_ids
         attempt = self.start()
         sub = self.submit(attempt)
+        self.problem.refresh_from_db()
+        self.assertEqual(self.problem.submission_count, 0)
         cache.delete(user_completed_cache_key(self.profile.pk))
         self.assertNotIn(self.problem.pk, user_completed_ids(self.profile))
         attempt = finish_attempt(self.profile.pk, attempt.pk, early=True)
@@ -218,6 +220,8 @@ class OfflineExamTests(CommonDataMixin, TestCase):
             attempt = reveal_attempt(self.profile.pk, attempt.pk)
         self.assertIn(self.problem.pk, user_completed_ids(self.profile))
         self.assertEqual(reveal_attempt(self.profile.pk, attempt.pk).revealed_at, attempt.revealed_at)
+        self.problem.refresh_from_db()
+        self.assertEqual(self.problem.submission_count, 1)
 
     def test_practice_ac_is_visible_without_revealing_original(self):
         from django.core.cache import cache
