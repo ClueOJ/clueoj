@@ -19,7 +19,7 @@ from judge.views import TitledTemplateView, api, blog, comment, contests, exams,
     mailgun, organization, preview, problem, problem_manage, ranked_submission, register, resolver, status, \
     storage_admin, submission, tasks, ticket, two_factor, user, widgets
 from judge.views import batch_submit, conservative, exam_offline, import_users, invocations, notification, \
-    organization_notifications, problem_test_data_usage
+    organization_notifications
 from judge.views.api import authoring
 from judge.views.problem_data import ProblemDataView, ProblemSubmissionDiff, \
     problem_data_archive, problem_data_file, problem_init_view, search_external_problems, verify_external_problem
@@ -335,8 +335,6 @@ urlpatterns = [
              name='organization_temporary_extension'),
         path('/kick', organization.KickUserWidgetView.as_view(), name='organization_user_kick'),
         path('/problems/', organization.ProblemListOrganization.as_view(), name='problem_list_organization'),
-        path('/test-data/', problem_test_data_usage.TestDataUsage.as_view(), name='organization_test_data_usage'),
-        path('/storage/', problem_test_data_usage.TestDataUsage.as_view(), name='organization_storage'),
         path('/contests/', organization.ContestListOrganization.as_view(), name='contest_list_organization'),
         path('/submissions/',
              paged_list_view(organization.SubmissionListOrganization, 'submission_list_organization')),
@@ -380,8 +378,6 @@ urlpatterns = [
         path('import-users/', import_users.index, name='import_users'),
     ])),
     path('status/storage/', storage_admin.StorageAdminOverview.as_view(), name='status_storage'),
-    path('status/test-data/', problem_test_data_usage.TestDataUsage.as_view(), name='status_test_data_usage'),
-    path('status/storage/orgs/', problem_test_data_usage.TestDataUsage.as_view(), name='status_storage_orgs'),
 
     path('api/authoring/v1/', include([
         path('taxonomy', authoring.list_taxonomy, name='authoring_list_taxonomy'),

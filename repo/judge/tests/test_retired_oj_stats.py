@@ -13,7 +13,8 @@ from judge.models.tests.util import create_contest, create_organization, create_
 class RetiredOJStatsTests(TestCase):
     @classmethod
     def setUpTestData(cls):
-        cls.org = create_organization('retired-stats')
+        cls.org_admin = create_user('stats-org-admin')
+        cls.org = create_organization('retired-stats', admins=[cls.org_admin.username])
         cls.member = create_user('stats-member')
         cls.admin = create_user('stats-admin', is_staff=True, is_superuser=True)
 
@@ -45,49 +46,67 @@ class RetiredOJStatsTests(TestCase):
                     for model in (Submission, Problem):
                         self.assertNotIn('FROM ' + connection.ops.quote_name(model._meta.db_table), sql)
 
-    def test_status_tabs_retain_superuser_permissions(self):
-        for user in (self.member, self.admin):
-            with self.subTest(user=user):
-                self.client.force_login(user)
-                page = self.client.get(reverse('status_all'))
-                self.assertNotContains(page, '/status/oj/')
-                self.assertContains(page, 'href="%s"' % reverse('runtime_list'))
-                self.assertNotContains(page, '/judging-usage/')
-                for name in ('admin_tools', 'status_storage', 'status_test_data_usage'):
-                    self.assertContains(page, 'href="%s"' % reverse(name), count=int(user.is_superuser))
-
-    def test_judging_reports_and_backfill_are_retired(self):
+    def test_judging_model_and_backfill_are_retired(self):
         self.assertNotIn('backfill_judging_usage', get_commands())
         with self.assertRaises(LookupError):
             apps.get_model('judge', 'JudgingUsageDaily')
+
+    def test_usage_reports_and_aliases_are_unregistered(self):
+        slug = self.org.slug
+        paths = []
         for name, args, path in (
             ('status_judging_usage', [], '/status/judging-usage'),
-            ('organization_judging_usage', [self.org.slug], '/organization/%s/judging-usage' % self.org.slug),
+            ('organization_judging_usage', [slug], '/organization/%s/judging-usage' % slug),
+            ('status_test_data_usage', [], '/status/test-data'),
+            ('status_storage_orgs', [], '/status/storage/orgs'),
+            ('organization_test_data_usage', [slug], '/organization/%s/test-data' % slug),
+            ('organization_storage', [slug], '/organization/%s/storage' % slug),
         ):
-            with self.assertRaises(NoReverseMatch):
+            with self.subTest(name=name), self.assertRaises(NoReverseMatch):
                 reverse(name, args=args)
-            for suffix in ('', '/'):
-                with self.assertRaises(Resolver404):
-                    resolve(path + suffix)
-                for user in (None, self.member, self.admin):
-                    client = Client()
-                    if user:
-                        client.force_login(user)
-                    with self.subTest(name=name, suffix=suffix, user=user):
-                        with CaptureQueriesContext(connection) as queries:
-                            self.assertEqual(client.get(path + suffix, {'start': '2026-01-01'}).status_code, 404)
-                        self.assertFalse(any('judge_judgingusagedaily' in q['sql'].lower() for q in queries))
+            for url in (path, path + '/'):
+                with self.subTest(url=url), self.assertRaises(Resolver404):
+                    resolve(url)
+                paths.append(url)
 
-    def test_organization_keeps_test_data_but_no_judging_links(self):
-        for user in (self.member, self.admin):
-            self.client.force_login(user)
-            report = reverse('organization_test_data_usage', args=[self.org.slug])
-            page = self.client.get(reverse('organization_home', args=[self.org.slug]))
-            self.assertNotContains(page, '/judging-usage/')
-            if user.is_superuser:
-                self.assertContains(page, report)
-            else:
-                self.assertNotContains(page, report)
+        # Normal 404 processing can still read sessions, redirects and flatpages.
+        for user in (None, self.member, self.org_admin, self.admin):
+            client = Client()
+            if user:
+                client.force_login(user)
+            for url in paths:
+                params = ({'start': '2026-01-01'} if 'judging-usage' in url
+                          else {'organization': 'unassigned', 'page': 2})
+                with self.subTest(url=url, user=user):
+                    with CaptureQueriesContext(connection) as queries:
+                        response = client.get(url, params)
+                    self.assertEqual(response.status_code, 404)
+                    sql = '\n'.join(q['sql'].lower() for q in queries)
+                    for table in ('judge_judgingusagedaily', 'judge_problemtestcase', 'judge_problemtestdatausage'):
+                        self.assertNotIn(table, sql)
+
+    def test_navigation_keeps_storage_and_organization_tools(self):
+        org = reverse('organization_home', args=[self.org.slug])
+        for user in (None, self.member, self.org_admin, self.admin):
+            with self.subTest(user=user):
+                client = Client()
+                if user:
+                    client.force_login(user)
+                status = client.get(reverse('status_all'))
+                self.assertContains(status, 'href="%s"' % reverse('runtime_list'))
+                self.assertNotContains(status, '/status/oj/')
+                self.assertNotContains(status, '/status/judging-usage/')
+                self.assertNotContains(status, '/status/test-data/')
+                self.assertNotContains(status, '/status/storage/orgs/')
+                for name in ('admin_tools', 'status_storage'):
+                    self.assertContains(status, 'href="%s"' % reverse(name), count=int(user == self.admin))
+                if user != self.admin:
+                    self.assertEqual(client.get(reverse('status_storage')).status_code, 404)
+
+                home = client.get(org)
+                self.assertContains(home, 'href="%s"' % reverse('problem_list_organization', args=[self.org.slug]))
+                for suffix in ('/judging-usage/', '/test-data/', '/storage/'):
+                    self.assertNotContains(home, org + suffix)
 
     def test_contest_statistics_still_render(self):
         contest = create_contest('stats', is_visible=True)

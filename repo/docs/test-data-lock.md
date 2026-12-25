@@ -46,17 +46,47 @@ Kiểm thử chính: `judge.tests.test_test_data_lock`, `judge.tests.test_bridge
 
 ## Số liệu test theo tổ chức
 
-Tab **Test theo tổ chức** ở `/status/test-data/` đếm trực tiếp testcase trong DB
-và đọc dung lượng đã lưu trong lần Apply thành công. Dung lượng gồm ZIP đang dùng, `init.yml` và các file
-generator/checker/grader được cấu hình. Mỗi bài được tính vào tổ chức có ID nhỏ
-nhất đang gắn với bài. Mirror dùng số test của bài gốc và có dung lượng 0 byte.
-Trong một tổ chức, số test của mỗi bộ dùng chung được cộng một lần.
+Quản trị viên xem [Test theo tổ chức trên Clue Monitor](https://monitor.clue.edu.vn/#test-data)
+bằng tài khoản Monitor. Báo cáo đọc bản đồng bộ đầy đủ gần nhất trên Dell,
+kể cả bài riêng tư, bài đang sửa và bài quản lý thủ công. Trang
+`/status/storage/` của OJ vẫn dành cho quản trị kho lưu trữ.
 
-Sau khi migrate, chạy `python manage.py backfill_problem_test_data_usage` để
+Mỗi bài đóng góp
+một đơn vị vào số bài của [tổ chức có ID nhỏ nhất](../judge/utils/problem_organization.py)
+đang gắn với chính bài đó. Bài không có chủ vào nhóm **Không thuộc tổ chức**.
+Chỉ hiện nhóm có bài. Chuyển tổ chức được đồng bộ ngay cả khi chưa Apply lại.
+
+| Trường hợp | Test ở trang chi tiết | Dung lượng tính cho bài |
+|---|---|---|
+| Bài gốc | Đếm dòng `ProblemTestCase.type='C'` trong DB, kể cả pretest, bỏ hai dấu nhóm `S` và `E` | `ProblemTestDataUsage.size_bytes` của bài |
+| Mirror | Dùng bộ của `mirror_of_id`, bỏ qua dòng test cũ trên mirror | 0 byte |
+| Virtual Judge đang bật | Hiện `—`, bỏ qua khi cộng test | 0 byte |
+| Bộ gốc đã ghi 0 byte | 0, áp dụng cả cho mirror | 0 byte |
+| Bộ gốc thiếu bản ghi dung lượng | Vẫn đếm được nếu có dòng `C` | Hiện `—` trên bài gốc và cộng một vào số bộ thiếu dung lượng |
+
+Virtual Judge căn cứ vào `external_problem.is_active`. Khi tắt, áp dụng lại
+quy tắc bài gốc hoặc mirror. Nếu không có dòng `C` và dung lượng gốc khác 0
+hoặc chưa biết, số test chi tiết là `—`. Chỉ cộng giá trị đã biết vào tổng.
+Mỗi cặp (ID tổ chức, ID bài gốc) đóng góp số test một lần. Khi tính số test
+duy nhất toàn site, chỉ dùng ID bài gốc. Ví dụ một bộ 31 test, 10 GiB được
+chia sẻ với một tổ chức khác qua mirror sẽ cho mỗi tổ chức 31 test, toàn site
+31 test và chỉ tổ chức của bài gốc có thêm 10 GiB.
+
+OJ lưu `ProblemTestDataUsage` cho bài gốc. [Dung lượng khi Apply](../judge/utils/problem_test_data_usage.py) gồm `init.yml`,
+ZIP, generator và các tệp checker, grader, header theo cấu hình đang dùng.
+Mỗi đường dẫn chỉ cộng một lần. Các tệp cũ ngoài cấu hình và số byte chiếm
+trên đĩa hay R2 không tham gia phép tính. Apply rỗng ghi 0 byte ngay cả khi
+ZIP còn đó. Apply lỗi và rollback giữ số liệu trước đó.
+
+Sau khi migrate, chạy [lệnh](../judge/management/commands/backfill_problem_test_data_usage.py)
+`python manage.py backfill_problem_test_data_usage` để
 điền dung lượng còn thiếu từ manifest của ClueOJ hoặc file local. Thêm
 `--problem <mã_bài>` để chạy cho một bài. Có thể chạy lại lệnh sau khi bổ sung
 file. Các bài đang chỉnh sửa, thiếu dữ liệu hoặc quản lý test thủ công có thể
-hiện là chưa có số liệu. Trang thống kê chỉ truy vấn DB.
-Test concurrency dùng MariaDB riêng. Kịch bản E2E chạy judge thật: bài dài + bài
+hiện là chưa có số liệu. Xem [kiểm thử Apply và backfill](../judge/tests/test_test_data_lock.py).
+
+## Kiểm tra khóa khi chấm đồng thời
+
+Test concurrency dùng MariaDB riêng. Kịch bản E2E chạy judge thật gồm bài dài + bài
 trong queue → Unlock → cả hai AB → thay test → Apply → lượt mới AC, slot được dùng
 lại và các submission AB giữ nguyên AB.
