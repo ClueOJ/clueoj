@@ -153,11 +153,6 @@
                         <div>
                             <a href="{{ url('edit_organization', organization.slug) }}">{{ _('Edit organization') }}</a>
                         </div>
-                        {% if request.user.is_superuser %}
-                            <div>
-                                <a href="{{ url('organization_test_data_usage', organization.slug) }}">{{ _('Test data') }}</a>
-                            </div>
-                        {% endif %}
                     {% endif %}
                     {% if perms.judge.change_organization %}
                         <div>

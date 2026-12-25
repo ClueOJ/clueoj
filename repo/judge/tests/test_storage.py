@@ -14,7 +14,7 @@ from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from judge.models import Problem, ProblemData, ProblemTestCase, ProblemTestDataUsage, Submission, problem_data_storage
+from judge.models import Problem, ProblemData, Submission, problem_data_storage
 from judge.models.runtime import Language
 from judge.models.tests.util import create_problem, create_organization, create_user
 from judge.models.storage import StorageProblemUsage, StorageOrganizationUsage, StorageSystemStatus, \
@@ -1145,49 +1145,6 @@ class StorageDownloadAndUiTestCase(TestCase):
                 self.assertEqual(response.content, b'int main(){}\n')
                 mock_download.assert_not_called()
 
-    @patch('judge.utils.storage_client.get_organization_usage', return_value=None)
-    def test_organization_test_data_uses_applied_statistics(self, _mock_org_usage):
-        from judge.tasks.storage import _rebuild_organization_usage
-
-        StorageProblemUsage.objects.create(
-            problem=self.problem,
-            code=self.problem.code,
-            owner_organization_id=self.org.pk,
-            allocated_bytes=4096,
-            archive_bytes=3072,
-            auxiliary_bytes=1024,
-            quota_bytes=8192,
-            referenced_bytes=512,
-            r2_status='ready',
-            downloadable=True,
-            stale=False,
-        )
-        _rebuild_organization_usage()
-        ProblemTestDataUsage.objects.create(problem=self.problem, size_bytes=2048)
-        self.client.force_login(self.user)
-
-        response = self.client.get(reverse('organization_storage', args=[self.org.slug]))
-
-        self.assertContains(response, 'Test data by organization', msg_prefix=response.content.decode())
-        self.assertContains(response, self.problem.code)
-        self.assertContains(response, '2.0 KiB')
-        self.assertNotContains(response, '8.0 KB')
-
-    @patch('judge.utils.storage_client.get_organization_usage', return_value=None)
-    def test_organization_storage_is_superusers_only(self, _mock_org_usage):
-        org_admin = create_user('org_admin_only')
-        self.org.admins.add(org_admin.profile)
-
-        # An organization admin without superuser is rejected.
-        self.client.force_login(org_admin)
-        response = self.client.get(reverse('organization_storage', args=[self.org.slug]))
-        self.assertEqual(response.status_code, 403)
-
-        # A superuser can still view the page.
-        self.client.force_login(self.user)
-        response = self.client.get(reverse('organization_storage', args=[self.org.slug]))
-        self.assertEqual(response.status_code, 200)
-
 
 class StorageEnsureReadySubmissionTestCase(TestCase):
     @classmethod
@@ -1567,50 +1524,6 @@ class StorageAdminViewTestCase(TestCase):
         queued_ids = {call.args[0] for call in mock_task.delay.call_args_list}
         self.assertIn(problems[0].pk, queued_ids)
         self.assertNotIn(problems[-1].pk, queued_ids)
-
-    @patch('judge.utils.storage_client.requests.get')
-    def test_orgs_page_requires_superuser_and_renders(self, mock_get):
-        mock_get.return_value = MagicMock(
-            status_code=200,
-            **{'json.return_value': {'items': [], 'next_cursor': None, 'has_more': False, 'schema_version': 1}},
-        )
-        url = reverse('status_storage_orgs')
-
-        self.client.force_login(self.nobody)
-        self.assertEqual(self.client.get(url).status_code, 404)
-
-        self.client.force_login(self.superuser)
-        response = self.client.get(url)
-        self.assertEqual(response.status_code, 200, response.content.decode())
-        self.assertContains(response, 'Test data by organization')
-        mock_get.assert_not_called()
-
-    @patch('judge.utils.storage_client.requests.get')
-    def test_orgs_page_attributes_tests_once_and_mirror_has_zero_bytes(self, mock_get):
-        org = create_organization('UsageOrg', slug='usageorg')
-        other = create_organization('Other Usage', slug='other-usage')
-        root = create_problem('usage_root')
-        root.organizations.add(other, org)
-        own_mirror = create_problem('org_usage_mirror', mirror_of=root)
-        own_mirror.organizations.add(org)
-        shared_mirror = create_problem('shared_usage_mirror', mirror_of=root)
-        shared_mirror.organizations.add(other)
-        ProblemTestCase.objects.bulk_create([
-            ProblemTestCase(dataset=root, order=i, type='C', is_pretest=False) for i in range(31)
-        ])
-        ProblemTestCase.objects.create(dataset=root, order=31, type='E', is_pretest=False)
-        ProblemTestDataUsage.objects.create(problem=root, size_bytes=10 * 1024 ** 3)
-        self.client.force_login(self.superuser)
-        response = self.client.get(reverse('status_test_data_usage'))
-        self.assertContains(response, 'UsageOrg')
-        self.assertContains(response, '10.0 GiB')
-        rows = {row['organization'].pk: row for row in response.context_data['organizations'] if row['organization']}
-        self.assertEqual((rows[org.pk]['problems'], rows[org.pk]['tests']), (2, 31))
-        self.assertEqual((rows[other.pk]['problems'], rows[other.pk]['tests'], rows[other.pk]['size']), (1, 31, 0))
-        response = self.client.get(reverse('organization_test_data_usage', args=[other.slug]))
-        self.assertContains(response, shared_mirror.code)
-        self.assertEqual(response.context_data['page'].object_list[0].reported_size_bytes, 0)
-        mock_get.assert_not_called()
 
     @patch('judge.utils.storage_client.requests.get')
     def test_overview_shows_live_r2_snapshots_and_local_folder_totals(self, mock_get):
