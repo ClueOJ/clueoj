@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "destinations": {
+    "dell": {
+      "url": "https://contest-feed.clue.edu.vn/v1/events",
+      "token_env": "CONTEST_EXPORT_DELL_TOKEN"
+    }
+  }
+}

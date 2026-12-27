@@ -85,6 +85,8 @@ def _refresh_failed_contest_submission(submission_id):
         submission.update_contest(terminal_only=True)
         finished_submission(submission)
     else:
+        from judge.contest_export.changes import mark_submission
+        mark_submission(submission)
         schedule_submission(submission_id)
 
 

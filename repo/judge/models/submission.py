@@ -12,6 +12,7 @@ from django.utils.functional import cached_property
 from django.utils.translation import gettext_lazy as _
 from reversion import revisions
 
+from judge.contest_export.changes import mark_submission
 from judge.judgeapi import abort_submission, judge_submission
 from judge.models.problem import Problem, SubmissionSourceAccess
 from judge.models.profile import Profile
@@ -333,8 +334,9 @@ class Submission(models.Model):
                         self.status = 'IE'
                         self.error = _('Problem test data restore did not complete before judging timeout.')
                         self.judged_date = timezone.now()
-                        claimable.exclude(status='AB').update(
-                            status=self.status, error=self.error, judged_date=self.judged_date)
+                        if claimable.exclude(status='AB').update(
+                                status=self.status, error=self.error, judged_date=self.judged_date):
+                            mark_submission(self)
                         cache.delete(retry_cache_key)
                         cache.delete(idempotency_cache_key)
                         return
@@ -342,8 +344,9 @@ class Submission(models.Model):
                         self.status = 'IE'
                         self.error = _('Problem test data is not ready for judging.')
                         self.judged_date = timezone.now()
-                        claimable.exclude(status='AB').update(
-                            status=self.status, error=self.error, judged_date=self.judged_date)
+                        if claimable.exclude(status='AB').update(
+                                status=self.status, error=self.error, judged_date=self.judged_date):
+                            mark_submission(self)
                         cache.delete(idempotency_cache_key)
                         return
             if rejudge:

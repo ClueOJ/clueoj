@@ -32,6 +32,11 @@ class MiscConfig(models.Model):
 
 class SiteContentSettings(models.Model):
     id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
+    export_enabled = models.BooleanField('Bật gửi dữ liệu contest', default=False)
+    export_contest = models.ForeignKey('Contest', verbose_name='Contest', null=True, blank=True,
+                                      related_name='+', on_delete=models.SET_NULL)
+    # Each activation has its own identity, including rapid off/on between sender ticks.
+    export_destinations = models.JSONField('Đích nhận', default=dict, blank=True)
     welcome_enabled = models.BooleanField(_('Show welcome box'), default=True)
     welcome_title = models.CharField(_('welcome title'), max_length=200)
     welcome_body = models.TextField(_('welcome content'), max_length=10000)

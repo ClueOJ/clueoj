@@ -1,3 +1,6 @@
+from uuid import uuid4
+
+from django import forms
 from django.contrib import admin
 from django.contrib.auth.models import User
 from django.contrib.flatpages.admin import FlatPageAdmin as OldFlatPageAdmin, FlatpageForm as OldFlatpageForm
@@ -14,7 +17,8 @@ from reversion.admin import VersionAdmin
 
 from judge.caching import NAVIGATION_BAR_CACHE_KEY
 from judge.dblock import LockModel
-from judge.models import NavigationBar, PinnedProblem, Problem, SiteContentSettings
+from judge.models import Contest, NavigationBar, PinnedProblem, Problem, SiteContentSettings
+from judge.utils.contest_export import ExportConfigError, load_catalog, token_for
 from judge.views.select2 import Select2View
 from judge.widgets import AdminHeavySelect2MultipleWidget, AdminHeavySelect2Widget, AdminMartorWidget
 
@@ -100,10 +104,60 @@ class PinnedProblemInline(admin.TabularInline):
         js = ('admin/js/pinned-problems.js',)
 
 
+class ExportContestField(ModelChoiceField):
+    def label_from_instance(self, obj):
+        return f'{obj.key} — {obj.name}'
+
+
 class SiteContentSettingsForm(ModelForm):
+    export_contest = ExportContestField(queryset=Contest.objects.only('id', 'key', 'name').order_by('-start_time'),
+                                       required=False, label='Contest duy nhất')
+    export_destinations = forms.MultipleChoiceField(
+        label='Đích nhận', required=False, widget=forms.CheckboxSelectMultiple,
+        help_text='Có thể chọn nhiều đích. Tiếp tục gửi kết quả chấm lại sau giờ thi đến khi chủ động tắt.',
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        field = self.fields['export_destinations']
+        try:
+            self.catalog = load_catalog()
+        except ExportConfigError:
+            self.catalog = {}
+            field.help_text = 'Lỗi danh mục đích trên máy chủ. Vẫn có thể tắt gửi.'
+        previous = self.instance.export_destinations or {}
+        self.initial['export_destinations'] = list(previous)
+        field.choices = [(name, f'{name} — {route.url}') for name, route in self.catalog.items()]
+        field.choices += [(name, f'{name} (không khả dụng)') for name in previous if name not in self.catalog]
+        if not field.choices:
+            field.help_text = 'Chưa có đích nhận khả dụng. Kiểm tra CONTEST_EXPORT_CONFIG trên máy chủ.'
+
+    def clean(self):
+        data = super().clean()
+        enabled = data.get('export_enabled')
+        contest = data.get('export_contest')
+        names = data.get('export_destinations', [])
+        if enabled:
+            if not contest:
+                self.add_error('export_contest', 'Chọn một contest để gửi.')
+            if not names:
+                self.add_error('export_destinations', 'Chọn ít nhất một đích nhận.')
+            for name in names:
+                try:
+                    token_for(self.catalog[name])
+                except (KeyError, ExportConfigError):
+                    self.add_error('export_destinations', f'Đích {name} chưa sẵn sàng. Kiểm tra cấu hình và khóa.')
+        retain = (enabled and self.instance.export_enabled and contest and
+                  self.instance.export_contest_id == contest.pk)
+        old = self.instance.export_destinations if retain else {}
+        if 'export_destinations' not in self.errors:
+            data['export_destinations'] = {name: old.get(name) or uuid4().hex for name in names}
+        return data
+
     class Meta:
         model = SiteContentSettings
-        fields = ('welcome_enabled', 'welcome_title', 'welcome_body', 'exam_contribution_url')
+        fields = ('welcome_enabled', 'welcome_title', 'welcome_body', 'exam_contribution_url',
+                  'export_enabled', 'export_contest', 'export_destinations')
         widgets = {'welcome_body': AdminMartorWidget(attrs={'data-markdownfy-url': reverse_lazy('default_preview')})}
 
 
@@ -114,6 +168,7 @@ class SiteContentSettingsAdmin(admin.ModelAdmin):
     fieldsets = (
         (_('Homepage welcome box'), {'fields': ('welcome_enabled', 'welcome_title', 'welcome_body')}),
         (_('Links'), {'fields': ('exam_contribution_url',)}),
+        ('Gửi dữ liệu contest', {'fields': ('export_enabled', 'export_contest', 'export_destinations')}),
     )
 
     def get_queryset(self, request):
