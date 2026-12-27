@@ -10,6 +10,7 @@ from django.db import models, transaction
 from django.db.models import Exists, OuterRef
 from django.utils import timezone
 
+from judge.contest_export.changes import mark_submission
 from judge.models import Problem
 from judge.models.storage import StorageProblemUsage, StorageOrganizationUsage, StorageSystemStatus, \
     StorageSyncDeadLetter, StorageSyncLease, StorageUsageSample, StorageEvictionRule
@@ -760,16 +761,18 @@ def storage_retry_judge_submission(submission_id, attempt=1, rejudge=False, judg
                     problem.subtask_score_progress.get('pending') != submission_id):
                 # Only release this retry's deferred run. A newer dispatch replaces
                 # the marker, so an old task cannot abort the replacement run.
-                Submission.objects.filter(pk=submission_id, status='QU',
-                    batch_scoring__cumulative_restore_revision=cumulative_revision).update(
-                        status='AB', result='AB', points=0, judged_date=timezone.now())
+                if Submission.objects.filter(pk=submission_id, status='QU',
+                        batch_scoring__cumulative_restore_revision=cumulative_revision).update(
+                            status='AB', result='AB', points=0, judged_date=timezone.now()):
+                    mark_submission(submission)
                 return
             if submission.is_locked and submission.status == 'QU':
                 # Respect the rebuild's non-forcing rejudge policy even if the
                 # submission became locked while its data was being restored.
-                Submission.objects.filter(pk=submission_id, status='QU',
-                    batch_scoring__cumulative_restore_revision=cumulative_revision).update(
-                        status='AB', result='AB', points=0, judged_date=timezone.now())
+                if Submission.objects.filter(pk=submission_id, status='QU',
+                        batch_scoring__cumulative_restore_revision=cumulative_revision).update(
+                            status='AB', result='AB', points=0, judged_date=timezone.now()):
+                    mark_submission(submission)
                 return
         cache.delete('storage:ensure-ready:submission:%s' % submission_id)
         if submission.status not in Submission.IN_PROGRESS_GRADING_STATUS:

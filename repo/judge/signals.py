@@ -18,6 +18,7 @@ from registration.models import RegistrationProfile
 from registration.signals import user_registered
 
 from judge.caching import NAVIGATION_BAR_CACHE_KEY, finished_submission
+from judge.contest_export.changes import mark as mark_export
 from judge.models import BlogPost, Comment, Contest, ContestAnnouncement, ContestSubmission, EFFECTIVE_MATH_ENGINES, \
     ExamCategory, ExamScoreMilestone, ExamTag, ExamTagProblemPoint, Judge, Language, License, MiscConfig, \
     NavigationBar, Organization, Problem, ProblemData, Profile, Submission, WebAuthnCredential
@@ -272,6 +273,8 @@ def contest_update(sender, instance, **kwargs):
     if hasattr(instance, '_updating_stats_only'):
         return
 
+    if not (kwargs.get('update_fields') and kwargs['update_fields'] <= {'user_count', 'virtual_count'}):
+        mark_export(instance.pk)
     keys = ['generated-meta-contest:%d' % instance.id] + [
         make_template_fragment_key('contest_html', (instance.id, engine)) for engine in EFFECTIVE_MATH_ENGINES
     ]
@@ -369,6 +372,7 @@ def submission_delete(sender, instance, **kwargs):
 @receiver(post_delete, sender=ContestSubmission)
 def contest_submission_delete(sender, instance, **kwargs):
     participation = instance.participation
+    mark_export(participation.contest_id, f's:{instance.submission_id}')
     participation.recompute_results()
     Submission.objects.filter(id=instance.submission_id).update(contest_object=None)
     from judge.utils.conservative import invalidate
@@ -433,11 +437,19 @@ def navigation_bar_changed(sender, instance, using, **kwargs):
 @receiver(post_save, sender=ContestSubmission)
 def contest_submission_update(sender, instance, **kwargs):
     Submission.objects.filter(id=instance.submission_id).update(contest_object_id=instance.participation.contest_id)
+    mark_export(instance.participation.contest_id, f's:{instance.submission_id}')
+
+
+@receiver(post_save, sender='judge.ContestParticipation')
+@receiver(pre_delete, sender='judge.ContestParticipation')
+def contest_export_participation(sender, instance, **kwargs):
+    mark_export(instance.contest_id, f'p:{instance.pk}')
 
 
 @receiver(post_save, sender='judge.ContestProblem')
 @receiver(post_delete, sender='judge.ContestProblem')
 def conservative_contest_problem_changed(sender, instance, **kwargs):
+    mark_export(instance.contest_id)
     parent = instance._state.fields_cache.get('contest')
     if parent is not None:
         parent.__dict__.pop('has_public_problem', None)
