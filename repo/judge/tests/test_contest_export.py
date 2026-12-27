@@ -7,9 +7,12 @@ from unittest.mock import patch
 
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.db import connection
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
+from judge.admin.interface import SiteContentSettingsForm
 from judge.contest_export import changes
 from judge.contest_export.sender import Link, Sender, authorized_post
 from judge.contest_export.source import Source
@@ -36,15 +39,18 @@ class ContestExportTests(TestCase):
         self.beta = create_contest('beta', format_name='ioi16')
         self.admin_url = reverse('admin:judge_sitecontentsettings_change', args=[1])
 
-    def save(self, contest, targets, enabled=True, expected=302):
+    def post(self, key, targets, enabled=True):
         settings = SiteContentSettings.objects.get(pk=1)
         data = dict(welcome_title=settings.welcome_title, welcome_body=settings.welcome_body,
                     exam_contribution_url=settings.exam_contribution_url,
-                    export_contest=contest.pk if contest else '', export_destinations=targets,
+                    export_contest=key, export_destinations=targets,
                     **{'problem_pins-TOTAL_FORMS': 0, 'problem_pins-INITIAL_FORMS': 0, '_save': 'Save'})
         if enabled:
             data['export_enabled'] = 'on'
-        response = self.client.post(self.admin_url, data)
+        return self.client.post(self.admin_url, data)
+
+    def save(self, key, targets, enabled=True, expected=302):
+        response = self.post(key, targets, enabled)
         self.assertEqual(response.status_code, expected)
         return selection()
 
@@ -68,22 +74,53 @@ class ContestExportTests(TestCase):
     def test_admin_exactly_one_source_independent_destinations(self):
         self.client.force_login(create_user('expadmin', is_superuser=True, is_staff=True))
         self.assertContains(self.client.get(self.admin_url), 'Gửi dữ liệu contest')
-        self.assertIsNone(self.save(None, ['lab'], expected=200))
-        self.assertIsNone(self.save(self.alpha, [], expected=200))
-        self.assertIsNone(self.save(self.alpha, ['unknown'], expected=200))
-        first = self.save(self.alpha, ['dell'])
-        both = self.save(self.alpha, ['lab', 'dell'])
+        self.assertIsNone(self.save('', ['lab'], expected=200))
+        self.assertIsNone(self.save(self.alpha.key, [], expected=200))
+        self.assertIsNone(self.save(self.alpha.key, ['unknown'], expected=200))
+        first = self.save(self.alpha.key, ['dell'])
+        both = self.save(self.alpha.key, ['lab', 'dell'])
         self.assertEqual(first[2]['dell'], both[2]['dell'])
         self.assertEqual(set(self.check('alpha')['destinations']), {'lab', 'dell'})
         self.assertFalse(self.check('beta')['enabled'])
-        other = self.save(self.beta, ['lab'])
+        other = self.save(self.beta.key, ['lab'])
         self.assertNotEqual(other[2]['lab'], both[2]['lab'])
         self.assertFalse(self.check('alpha')['enabled'])
         del os.environ['CONTEST_EXPORT_TEST_TOKEN']
         with self.assertRaises(CommandError):
             self.check('beta')
-        self.assertIsNone(self.save(self.beta, ['lab'], enabled=False))
-        self.assertIsNone(self.save(self.alpha, ['dell'], expected=200))
+        self.assertIsNone(self.save(self.beta.key, ['lab'], enabled=False))
+        self.assertIsNone(self.save(self.alpha.key, ['dell'], expected=200))
+
+    def test_contest_input_never_lists_contests(self):
+        settings = SiteContentSettings.objects.get(pk=1)
+        with self.assertNumQueries(0):
+            field = str(SiteContentSettingsForm(instance=settings)['export_contest'])
+        self.assertIn('type="text"', field)
+        self.assertNotIn('<select', field)
+        settings.export_contest_id = self.alpha.pk
+        with CaptureQueriesContext(connection) as queries:
+            field = str(SiteContentSettingsForm(instance=settings)['export_contest'])
+        self.assertEqual(len(queries), 1)
+        self.assertIn(' WHERE ', queries[0]['sql'])
+        self.assertIn('value="alpha"', field)
+        self.assertNotIn(self.beta.key, field)
+
+    def test_contest_key_validation_preserves_active_export(self):
+        self.client.force_login(create_user('keyadmin', is_superuser=True, is_staff=True))
+        active = self.save('  alpha  ', ['dell'])
+        self.assertEqual(active[:2], (self.alpha.pk, 'alpha'))
+        self.assertContains(self.client.get(self.admin_url), 'value="alpha"')
+        self.assertEqual(self.save('alpha', ['dell']), active)
+        for key in ('missing_contest', str(self.beta.pk), '   ', 'x' * 33):
+            with self.subTest(key=key):
+                response = self.post(key, ['lab'])
+                self.assertEqual(response.status_code, 200)
+                form = response.context['adminform'].form
+                self.assertEqual(len(form.errors['export_contest']), 1)
+                self.assertEqual(form['export_contest'].value(), key)
+                self.assertEqual(selection(), active)
+        self.assertIsNone(self.save('', [], enabled=False))
+        self.assertIsNone(SiteContentSettings.objects.get(pk=1).export_contest_id)
 
     def test_reject_ambiguous_or_unsafe_config(self):
         self.path.write_text('{"version":1,"version":1,"destinations":{}}')

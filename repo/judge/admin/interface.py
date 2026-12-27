@@ -104,14 +104,12 @@ class PinnedProblemInline(admin.TabularInline):
         js = ('admin/js/pinned-problems.js',)
 
 
-class ExportContestField(ModelChoiceField):
-    def label_from_instance(self, obj):
-        return f'{obj.key} — {obj.name}'
-
-
 class SiteContentSettingsForm(ModelForm):
-    export_contest = ExportContestField(queryset=Contest.objects.only('id', 'key', 'name').order_by('-start_time'),
-                                       required=False, label='Contest duy nhất')
+    export_contest = forms.CharField(
+        label='Mã contest', required=False, max_length=Contest._meta.get_field('key').max_length,
+        widget=forms.TextInput(attrs={'class': 'vTextField', 'autocapitalize': 'none', 'spellcheck': 'false'}),
+        help_text='Nhập mã như clue_contest09. Hệ thống kiểm tra mã khi lưu.',
+    )
     export_destinations = forms.MultipleChoiceField(
         label='Đích nhận', required=False, widget=forms.CheckboxSelectMultiple,
         help_text='Có thể chọn nhiều đích. Tiếp tục gửi kết quả chấm lại sau giờ thi đến khi chủ động tắt.',
@@ -119,6 +117,10 @@ class SiteContentSettingsForm(ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        if self.instance.export_contest_id:
+            self.initial['export_contest'] = Contest.objects.filter(
+                pk=self.instance.export_contest_id,
+            ).values_list('key', flat=True).first()
         field = self.fields['export_destinations']
         try:
             self.catalog = load_catalog()
@@ -132,14 +134,23 @@ class SiteContentSettingsForm(ModelForm):
         if not field.choices:
             field.help_text = 'Chưa có đích nhận khả dụng. Kiểm tra CONTEST_EXPORT_CONFIG trên máy chủ.'
 
+    def clean_export_contest(self):
+        key = self.cleaned_data['export_contest']
+        if not key:
+            return None
+        try:
+            return Contest.objects.only('id', 'key').get(key=key)
+        except Contest.DoesNotExist:
+            raise ValidationError('Không tìm thấy contest có mã này.', code='unknown_contest') from None
+
     def clean(self):
         data = super().clean()
         enabled = data.get('export_enabled')
         contest = data.get('export_contest')
         names = data.get('export_destinations', [])
         if enabled:
-            if not contest:
-                self.add_error('export_contest', 'Chọn một contest để gửi.')
+            if 'export_contest' in data and contest is None:
+                self.add_error('export_contest', 'Nhập mã contest để gửi.')
             if not names:
                 self.add_error('export_destinations', 'Chọn ít nhất một đích nhận.')
             for name in names:
