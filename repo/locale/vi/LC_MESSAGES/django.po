@@ -10225,8 +10225,8 @@ msgid "Join early"
 msgstr "Vào thi sớm"
 
 #, python-format
-msgid "Testing · Official start in %(countdown)s."
-msgstr "Đang testing · Còn %(countdown)s đến giờ thi chính thức."
+msgid "Testing - Official start in %(countdown)s."
+msgstr "Đang testing - Còn %(countdown)s đến giờ thi chính thức."
 
 msgid "The contest participation has changed. Reload the submission page."
 msgstr "Lượt thi đã thay đổi. Hãy tải lại trang nộp bài."

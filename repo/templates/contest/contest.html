@@ -52,7 +52,7 @@
                 {% endif %}
             {%- else -%}
                 {% if contest.is_testing %}
-                    {{- _('Testing · Official start in %(countdown)s.', countdown=as_countdown(contest.time_before_public)) -}}
+                    {{- _('Testing - Official start in %(countdown)s.', countdown=as_countdown(contest.time_before_public)) -}}
                 {% elif contest.opens_at > now %}
                     {{- _('Starting in %(countdown)s.', countdown=as_countdown(contest.time_before_start)) -}}
                 {% elif contest.ended %}

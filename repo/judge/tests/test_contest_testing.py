@@ -75,12 +75,17 @@ class ContestTestingTests(TestCase):
             self.assertNotIn('00:00:00', timing)
             participation = self.join()
             self.assertTrue(participation.live)
-            self.assertContains(self.client.get(self.detail), self.problem.name)
+            response = self.client.get(self.detail, HTTP_ACCEPT_LANGUAGE='en')
+            self.assertContains(response, self.problem.name)
+            self.assertContains(response, 'Testing - Official start in ')
+            header = html.fromstring(response.content).get_element_by_id('contest-info')
+            self.assertEqual(header.xpath('normalize-space(./a[1])'), self.contest.name)
             self.assertContains(self.client.get(self.submit_url), 'name="contest_participation"')
             self.assertContains(self.client.get(reverse('contest_ranking', args=[self.contest.key])),
                                 self.early.username)
             self.assertEqual(self.submit(participation).status_code, 302)
         with self.at(self.public):
+            self.assertContains(self.client.get(self.detail), 'id="contest-time-remaining"')
             self.assertEqual(self.submit(participation).status_code, 302)
             self.assertEqual(participation.submissions.count(), 2)
             self.assertEqual(self.contest.users.count(), 1)
