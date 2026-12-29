@@ -33,7 +33,7 @@ class DefaultContestFormat(BaseContestFormat):
         for result in participation.submissions.values('problem_id').annotate(
                 time=Max('submission__date'), points=Max('points'),
         ):
-            dt = (result['time'] - participation.start).total_seconds()
+            dt = participation.elapsed_seconds(result['time'])
             if result['points']:
                 cumtime += dt
             format_data[str(result['problem_id'])] = {'time': dt, 'points': result['points']}

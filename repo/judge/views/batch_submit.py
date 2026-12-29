@@ -58,7 +58,7 @@ def verified_contest(code):
     if contest is None:
         raise ValidationError('Không tìm thấy contest có mã này.')
     now = timezone.now()
-    if now < contest.start_time:
+    if now < contest.opens_at:
         raise ValidationError('Contest chưa bắt đầu.')
     if now >= contest.end_time:
         raise ValidationError('Contest đã kết thúc.')

@@ -1266,7 +1266,7 @@ class ContestForm(ContestFormatForm):
         model = Contest
         fields = [
             'key', 'name',
-            'start_time', 'end_time', 'time_limit', 'is_visible',
+            'testing_start_time', 'start_time', 'end_time', 'time_limit', 'is_visible',
             'use_clarifications',
             'push_announcements',
             'disallow_virtual',
@@ -1288,6 +1288,7 @@ class ContestForm(ContestFormatForm):
         ]
 
         widgets = {
+            'testing_start_time': DateTimeInput(format='%Y-%m-%d %H:%M:%S', attrs={'class': 'datetimefield'}),
             'start_time': DateTimeInput(format='%Y-%m-%d %H:%M:%S', attrs={'class': 'datetimefield'}),
             'end_time': DateTimeInput(format='%Y-%m-%d %H:%M:%S', attrs={'class': 'datetimefield'}),
             'description': MartorWidget(attrs={'data-markdownfy-url': reverse_lazy('contest_preview')}),

@@ -6,7 +6,7 @@
 {% set is_restricted = is_silent or (contest.effective_hidden_subtasks and not can_edit) %}
 {% set show_rankings = not is_silent and contest.can_see_own_scoreboard(request.user) %}
 {% set show_conservative = contest.can_see_conservative_ranking(request.user, public_link=is_public_ranking_link|default(false)) %}
-{% set contest_tabs_available = contest.start_time <= now or perms.judge.see_private_contest %}
+{% set contest_tabs_available = contest.can_join or perms.judge.see_private_contest %}
 
 {% block tabs %}
     {# Tab Thông tin: Luôn hiện #}
@@ -90,9 +90,9 @@
                     <form action="{{ url('contest_join', contest.key) }}" method="post" class="contest-join-pseudotab unselectable button">
                         {% csrf_token %}<input type="submit" value="{{ _('Spectate contest') }}" class="contest-join">
                     </form>
-                {% elif contest.can_join and (has_joined or not contest.require_registration or contest.can_register) %}
+                {% elif contest.can_join and (contest.is_testing or has_joined or not contest.require_registration or contest.can_register) %}
                     <form action="{{ url('contest_join', contest.key) }}" method="post" class="contest-join-pseudotab unselectable button">
-                        {% csrf_token %}<input type="submit" class="contest-join{% if not has_joined %} first-join{% endif %}" value="{{ _('Join contest') }}">
+                        {% csrf_token %}<input type="submit" class="contest-join{% if not has_joined and not contest.is_testing %} first-join{% endif %}" value="{{ _('Join early') if contest.is_testing else _('Join contest') }}">
                     </form>
                 {% elif contest.can_register and not has_joined %}
                     <form action="{{ url('contest_register', contest.key) }}" method="post" class="contest-join-pseudotab unselectable button" style="background: linear-gradient(to bottom, #87ab69 0, #4b6043 100%) repeat-x">

@@ -106,7 +106,7 @@ def fill_run(contest: Contest, root: ET.Element, problem_index: Dict[int, int], 
         ET.SubElement(run, 'language').text = sub.language.key
         ET.SubElement(run, 'team').text = str(team_index[sub.user.user.id])
         ET.SubElement(run, 'timestamp').text = str(sub.date.timestamp())
-        ET.SubElement(run, 'time').text = str((sub.date - contest.start_time).total_seconds())
+        ET.SubElement(run, 'time').text = str(max(0, (sub.date - contest.start_time).total_seconds()))
         ET.SubElement(run, 'judged').text = 'True'
         ET.SubElement(run, 'result').text = sub.result
         ET.SubElement(run, 'solved').text = 'True' if sub.result == 'AC' else 'False'

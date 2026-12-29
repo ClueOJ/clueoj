@@ -31,7 +31,7 @@ def _recv_exact(sock, size):
 
 
 def _post_update_submission(submission, done=False):
-    if submission.problem.is_public:
+    if submission.problem.is_public and not (submission.contest_object_id and submission.contest_object.before_public):
         event.post('submissions', {'type': 'done-submission' if done else 'update-submission',
                                    'id': submission.id,
                                    'contest': submission.contest_key,

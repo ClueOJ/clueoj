@@ -95,7 +95,7 @@ class VNOJContestFormat(DefaultContestFormat):
 
             for points, time, prob in cursor.fetchall():
                 time = from_database_time(time)
-                dt = (time - participation.start).total_seconds() if self.uses_time else 0
+                dt = participation.elapsed_seconds(time) if self.uses_time else 0
                 # An IE can have a submission result of `None`
                 problem_subs = participation.submissions.exclude(submission__result__isnull=True) \
                                             .exclude(submission__result__in=['IE', 'CE']) \

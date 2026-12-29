@@ -43,7 +43,7 @@ class IOIContestFormat(VNOJContestFormat):
         for problem_id, problem_points, time, subtask, subtask_points, subtask_total in self.get_results_by_subtask(participation, False):
             problem_id = str(problem_id)
             time = from_database_time(time)
-            elapsed = (time - participation.start).total_seconds() if self.uses_time else 0
+            elapsed = participation.elapsed_seconds(time) if self.uses_time else 0
 
             if format_data.get(problem_id) is None:
                 format_data[problem_id] = {'points': 0, 'time': 0}

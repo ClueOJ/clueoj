@@ -386,6 +386,9 @@ class Submission(models.Model):
     abort.alters_data = True
 
     def can_see_detail(self, user):
+        if (self.contest_object_id and self.contest_object.before_public
+                and not self.contest_object.is_accessible_by(user)):
+            return False
         if self.offline_hidden and user.is_authenticated and self.user.user_id == user.id:
             return False
         if not user.is_authenticated:

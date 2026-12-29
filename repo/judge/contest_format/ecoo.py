@@ -74,7 +74,7 @@ class ECOOContestFormat(DefaultContestFormat):
         for problem_id, problem_points, points, date in queryset:
             sub_cnt = submission_counts.get(problem_id, 0)
 
-            dt = (date - participation.start).total_seconds()
+            dt = participation.elapsed_seconds(date)
 
             bonus = 0
             if points > 0:
@@ -83,7 +83,8 @@ class ECOOContestFormat(DefaultContestFormat):
                     bonus += self.config['first_ac_bonus']
                 # Time bonus
                 if self.config['time_bonus']:
-                    bonus += (participation.end_time - date).total_seconds() // 60 // self.config['time_bonus']
+                    remaining = participation.end_time - max(date, participation.start)
+                    bonus += remaining.total_seconds() // 60 // self.config['time_bonus']
 
             format_data[str(problem_id)] = {'time': dt, 'points': points, 'bonus': bonus}
 
