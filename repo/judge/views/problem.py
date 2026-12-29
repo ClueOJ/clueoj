@@ -10,7 +10,7 @@ from django import forms
 from django.conf import settings
 from django.contrib.auth.mixins import LoginRequiredMixin, PermissionRequiredMixin
 from django.core.management.base import CommandError
-from django.core.exceptions import ObjectDoesNotExist, PermissionDenied
+from django.core.exceptions import ObjectDoesNotExist, PermissionDenied, ValidationError
 from django.db import transaction
 from django.db.models import BooleanField, Case, Exists, IntegerField, OuterRef, Prefetch, Q, Subquery, Value, When
 from django.db.models.functions import Coalesce
@@ -874,7 +874,11 @@ class ProblemSubmit(LoginRequiredMixin, ProblemMixin, TitleMixin, SingleObjectFo
     @locked_submission
     def form_valid(self, form):
         contest_problem = self.contest_problem
-        contest = self.request.profile.current_contest.contest if contest_problem is not None else None
+        participation = self.request.profile.current_contest if contest_problem is not None else None
+        contest = participation.contest if participation else None
+        if self.request.POST.get('contest_participation') and (
+                not participation or str(participation.pk) != self.request.POST['contest_participation']):
+            raise ValidationError(_('The contest participation has changed. Reload the submission page.'))
         if submission_queue_full(self.request.profile, contest=contest):
             return HttpResponse(format_html('<h1>{0}</h1>', _('You submitted too many submissions.')), status=429)
         if self.has_external_problem():
@@ -925,6 +929,9 @@ class ProblemSubmit(LoginRequiredMixin, ProblemMixin, TitleMixin, SingleObjectFo
                 if self.request.profile.current_contest.live:
                     self.new_submission.locked_after = self.new_submission.contest_object.locked_after
                 self.new_submission.save()
+                if contest.testing_start_time and participation.live and not (
+                        contest.opens_at <= self.new_submission.date < participation.end_time):
+                    raise ValidationError(_('This contest is not accepting submissions.'))
                 ContestSubmission(
                     submission=self.new_submission,
                     problem=contest_problem,
@@ -989,6 +996,7 @@ class ProblemSubmit(LoginRequiredMixin, ProblemMixin, TitleMixin, SingleObjectFo
             self.has_external_problem() and
             (self.request.user.is_superuser or self.object.is_editable_by(self.request.user)),
         )
+        context['contest_problem'] = self.contest_problem
         context['submission_limit'] = self.contest_problem and self.contest_problem.max_submissions
         context['submissions_left'] = self.remaining_submission_count
         context['ACE_URL'] = settings.ACE_URL

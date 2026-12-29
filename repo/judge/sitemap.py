@@ -33,8 +33,7 @@ class ContestSitemap(Sitemap):
     priority = 0.7
 
     def items(self):
-        return Contest.objects.filter(is_visible=True, is_private=False,
-                                      is_organization_private=False).values_list('key')
+        return Contest.get_public_contests().values_list('key')
 
     def location(self, obj):
         return reverse('contest_view', args=obj)

@@ -75,7 +75,7 @@ class ICPCContestFormat(DefaultContestFormat):
 
             for points, time, prob in cursor.fetchall():
                 time = from_database_time(time)
-                dt_second = (time - participation.start).total_seconds()
+                dt_second = participation.elapsed_seconds(time)
                 dt = int(dt_second // 60)
                 is_frozen_sub = (participation.is_frozen and time >= frozen_time)
 

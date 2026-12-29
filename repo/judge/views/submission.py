@@ -445,6 +445,7 @@ class SubmissionsListBase(DiggPaginatorMixin, TitleMixin, ListView):
             queryset = queryset.select_related('contest_object').defer('contest_object__description')
 
             if not self.request.user.has_perm('judge.see_private_contest'):
+                queryset = queryset.exclude(contest_object_id__in=Contest.unreleased_ids())
                 # Show submissions for any contest you can edit or visible scoreboard
                 contest_queryset = Contest.objects.filter(Q(authors=self.request.profile) |
                                                           Q(curators=self.request.profile) |
@@ -759,6 +760,9 @@ def single_submission(request):
 
     authenticated = request.user.is_authenticated
     submission = get_object_or_404(submission_related(Submission.objects.all()), id=int(request.GET['id']))
+    if submission.contest_object_id and submission.contest_object.before_public and \
+            not submission.contest_object.is_accessible_by(request.user):
+        raise Http404()
     if not submission.problem.is_accessible_by(request.user):
         raise Http404()
 
@@ -827,7 +831,7 @@ class ForceContestMixin(object):
         if not request.user.has_perm('judge.see_private_contest'):
             if not self.contest.is_visible:
                 raise Http404()
-            if self.contest.start_time is not None and self.contest.start_time > timezone.now():
+            if not self.contest.can_join or not self.contest.is_accessible_by(request.user):
                 raise Http404()
 
     def get_problem_number(self, problem):

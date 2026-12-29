@@ -220,6 +220,7 @@ class APIContestList(APIListView):
         return {
             'key': contest.key,
             'name': contest.name,
+            'testing_start_time': contest.testing_start_time and contest.testing_start_time.isoformat(),
             'start_time': contest.start_time.isoformat(),
             'end_time': contest.end_time.isoformat(),
             'time_limit': contest.time_limit and contest.time_limit.total_seconds(),
@@ -276,6 +277,7 @@ class APIContestDetail(APIDetailView):
         return {
             'key': contest.key,
             'name': contest.name,
+            'testing_start_time': contest.testing_start_time and contest.testing_start_time.isoformat(),
             'start_time': contest.start_time.isoformat(),
             'end_time': contest.end_time.isoformat(),
             'time_limit': contest.time_limit and contest.time_limit.total_seconds(),
@@ -292,7 +294,7 @@ class APIContestDetail(APIDetailView):
             'organizations': list(
                 contest.organizations.values_list('id', flat=True) if contest.is_organization_private else [],
             ),
-            'is_private': contest.is_private,
+            'is_private': contest.before_public or contest.is_private,
             'tags': list(contest.tags.values_list('name', flat=True)),
             'format': {
                 'name': contest.format_name,
@@ -361,6 +363,7 @@ class APIContestParticipationList(APIListView):
             .only(
                 'user__user__username',
                 'contest__key',
+                'contest__testing_start_time',
                 'contest__start_time',
                 'contest__end_time',
                 'contest__time_limit',
@@ -580,6 +583,7 @@ class APISubmissionList(APIListView):
 
     def get_unfiltered_queryset(self):
         queryset = Submission.objects.exclude(offline_hidden=True, user=self.request.profile)
+        queryset = queryset.exclude(contest_object_id__in=Contest.unreleased_ids())
         use_straight_join(queryset)
         join_sql_subquery(
             queryset,

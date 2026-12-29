@@ -999,10 +999,13 @@ class JudgeHandler(ZlibPacketHandler):
         else:
             self._submission_cache = data = Submission.objects.filter(id=id).values(
                 'problem__is_public', 'contest_object_id',
+                'contest_object__testing_start_time', 'contest_object__start_time',
                 'user_id', 'problem_id', 'status', 'language__key',
             ).get()
             self._submission_cache_id = id
 
+        if data.get('contest_object__testing_start_time') and timezone.now() < data['contest_object__start_time']:
+            return
         if data['problem__is_public']:
             event.post('submissions', {
                 'type': 'done-submission' if done else 'update-submission',

@@ -41,7 +41,7 @@
 {% block body %}
     <div id="banner">
         <a href="https://www.timeanddate.com/worldclock/fixedtime.html?msg={{ contest.name|urlquote('') }}&amp;iso=
-                {{- (contest.start_time if contest.start_time >= now else contest.end_time)|utc|date('Y-m-d\TH:i:s') }}" class="date">
+                {{- (contest.opens_at if contest.opens_at > now else contest.start_time if contest.is_testing else contest.end_time)|utc|date('Y-m-d\TH:i:s') }}" class="date">
             {%- if contest.is_in_contest(request.user) and not request.participation.live -%}
                 {% if request.participation.spectate %}
                     {{- _('Spectating, contest ends in %(countdown)s.', countdown=as_countdown(contest.time_before_end)) -}}
@@ -51,9 +51,11 @@
                     {{- _('Participating virtually.') -}}
                 {% endif %}
             {%- else -%}
-                {% if contest.start_time > now %}
+                {% if contest.is_testing %}
+                    {{- _('Testing · Official start in %(countdown)s.', countdown=as_countdown(contest.time_before_public)) -}}
+                {% elif contest.opens_at > now %}
                     {{- _('Starting in %(countdown)s.', countdown=as_countdown(contest.time_before_start)) -}}
-                {% elif contest.end_time < now %}
+                {% elif contest.ended %}
                     {{- _('Contest is over.') -}}
                 {% else %}
                     {%- if has_joined -%}
@@ -69,6 +71,9 @@
             {%- endif -%}
         </a>
         <div id="time">
+            {% if contest.before_public %}
+                <strong>{{ _('Testing starts at %(start_time)s', start_time=contest.testing_start_time|date(_("F j, Y, G:i T"))) }}</strong><br>
+            {% endif %}
             {% with start_time=contest.start_time|date(_("F j, Y, G:i T")) %}
                 {% if contest.time_limit %}
                     {% set end_time=contest.end_time|date(_("F j, Y, G:i T")) %}

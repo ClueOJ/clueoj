@@ -10201,3 +10201,35 @@ msgstr "Không thể bật ẩn subtask trên trang chỉnh sửa này."
 
 msgid "Hidden subtasks are currently configured. They only take effect when the contest has no public problems."
 msgstr "Contest đang bật ẩn subtask. Tùy chọn này chỉ có hiệu lực khi contest không có bài công khai."
+
+msgid "testing starts"
+msgstr "mở testing"
+
+msgid "Optional. Until the start time, only private contestants can compete. Leave the private checkbox unchecked to open the contest at the start time. Early submissions count at 00:00:00."
+msgstr "Không bắt buộc. Chọn người thi sớm trong mục “Các thành viên có thể tham gia kỳ thi”. Bỏ chọn “Kỳ thi riêng tư” để tự mở cho mọi người đủ điều kiện vào giờ bắt đầu. Bài nộp sớm tính lúc 00:00:00."
+
+msgid "Testing must start before the contest starts."
+msgstr "Giờ mở testing phải trước giờ bắt đầu thi chính thức."
+
+msgid "Registration must stay open after the contest starts when testing is enabled."
+msgstr "Khi bật testing, giờ đóng đăng ký phải sau giờ bắt đầu thi chính thức."
+
+msgid "Testing"
+msgstr "Testing"
+
+#, python-format
+msgid "Testing starts at %(start_time)s"
+msgstr "Testing lúc %(start_time)s"
+
+msgid "Join early"
+msgstr "Vào thi sớm"
+
+#, python-format
+msgid "Testing · Official start in %(countdown)s."
+msgstr "Đang testing · Còn %(countdown)s đến giờ thi chính thức."
+
+msgid "The contest participation has changed. Reload the submission page."
+msgstr "Lượt thi đã thay đổi. Hãy tải lại trang nộp bài."
+
+msgid "This contest is not accepting submissions."
+msgstr "Kỳ thi đang đóng nhận bài."

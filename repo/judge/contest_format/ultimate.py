@@ -61,7 +61,8 @@ class UltimateContestFormat(DefaultContestFormat):
 
         for problem_id, time, points in queryset:
             if points:
-                dt = (time - self.contest.start_time).total_seconds()
+                dt = (participation.elapsed_seconds(time) if self.contest.testing_start_time else
+                      max(0, (time - self.contest.start_time).total_seconds()))
                 cumtime += dt
                 last_submission_time = max(last_submission_time, dt)
             else:

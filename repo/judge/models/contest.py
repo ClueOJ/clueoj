@@ -98,6 +98,12 @@ class Contest(models.Model):
                                      blank=True, related_name='testers+')
     description = models.TextField(verbose_name=_('description'), blank=True)
     problems = models.ManyToManyField(Problem, verbose_name=_('problems'), through='ContestProblem')
+    testing_start_time = models.DateTimeField(
+        _('testing starts'), null=True, blank=True,
+        help_text=_('Optional. Until the start time, only private contestants can compete. '
+                    'Leave the private checkbox unchecked to open the contest at the start time. '
+                    'Early submissions count at 00:00:00.'),
+    )
     start_time = models.DateTimeField(verbose_name=_('start time'), db_index=True)
     end_time = models.DateTimeField(verbose_name=_('end time'), db_index=True)
     registration_start = models.DateTimeField(verbose_name=_('registration start time'),
@@ -291,10 +297,18 @@ class Contest(models.Model):
         if self.start_time and self.end_time and self.start_time >= self.end_time:
             raise ValidationError('What is this? A contest that ended before it starts?')
 
+        if self.testing_start_time and self.start_time and self.testing_start_time >= self.start_time:
+            raise ValidationError({'testing_start_time': _('Testing must start before the contest starts.')})
+        if (self.testing_start_time and self.registration_end and self.start_time and
+                self.registration_end <= self.start_time):
+            raise ValidationError(_('Registration must stay open after the contest starts when testing is enabled.'))
+
         if self.registration_start and self.registration_end and self.registration_start >= self.registration_end:
             raise ValidationError('Registration window must start before it ends.')
 
-        if self.registration_start and self.start_time and self.registration_start >= self.start_time:
+        if self.registration_start and self.start_time and (
+                self.registration_start > self.start_time or
+                (self.registration_start == self.start_time and not self.testing_start_time)):
             raise ValidationError('Registration window must start before the contest starts.')
 
         if self.registration_end and self.end_time and self.registration_end >= self.end_time:
@@ -329,7 +343,9 @@ class Contest(models.Model):
         return True
 
     def can_see_full_scoreboard(self, user):
-        if self.show_scoreboard:
+        if self.before_public and not self.is_accessible_by(user):
+            return False
+        if self.show_scoreboard or (self.is_testing and self.scoreboard_visibility == self.SCOREBOARD_VISIBLE):
             return True
         if not user.is_authenticated:
             return False
@@ -405,7 +421,7 @@ class Contest(models.Model):
     def show_scoreboard(self):
         if self.scoreboard_visibility == self.SCOREBOARD_HIDDEN:
             return False
-        if not self.can_join:
+        if self._now < self.start_time:
             return False
         if (self.scoreboard_visibility in (self.SCOREBOARD_AFTER_CONTEST, self.SCOREBOARD_AFTER_PARTICIPATION) and
                 not self.ended):
@@ -435,9 +451,22 @@ class Contest(models.Model):
             return False
         return True
 
+    @property
+    def opens_at(self):
+        return self.testing_start_time or self.start_time
+
+    @property
+    def before_public(self):
+        return self.testing_start_time is not None and self._now < self.start_time
+
+    @property
+    def is_testing(self):
+        return self.before_public and self.can_join
+
     @cached_property
     def can_join(self):
-        return self.start_time <= self._now
+        # access_check limits admission to the private list until start_time.
+        return self.opens_at <= self._now
 
     @cached_property
     def frozen_time(self):
@@ -452,9 +481,13 @@ class Contest(models.Model):
             return None
 
     @property
+    def time_before_public(self):
+        return self.start_time - self._now
+
+    @property
     def time_before_start(self):
-        if self.start_time >= self._now:
-            return self.start_time - self._now
+        if self.opens_at >= self._now:
+            return self.opens_at - self._now
         else:
             return None
 
@@ -467,7 +500,7 @@ class Contest(models.Model):
 
     @cached_property
     def ended(self):
-        return self.end_time < self._now
+        return self._now >= self.end_time if self.testing_start_time else self.end_time < self._now
 
     @cached_property
     def author_ids(self):
@@ -480,6 +513,8 @@ class Contest(models.Model):
 
     @cached_property
     def tester_ids(self):
+        if 'testers' in getattr(self, '_prefetched_objects_cache', {}):
+            return {profile.pk for profile in self.testers.all()}
         return Contest.testers.through.objects.filter(contest=self).values_list('profile_id', flat=True)
 
     @classmethod
@@ -520,50 +555,50 @@ class Contest(models.Model):
     class PrivateContest(Exception):
         pass
 
+    def is_invited(self, profile):
+        if not self.is_visible or not self.private_contestants.filter(pk=profile.pk).exists():
+            return False
+        return not self.is_organization_private or self.organizations.filter(
+            pk__in=profile.organizations.all()).exists()
+
+    def is_spectating_tester(self, profile):
+        # Invited competitors retain their LIVE row even if credited as testers.
+        return profile is not None and profile.pk in self.tester_ids and not (
+            self.testing_start_time and self.private_contestants.filter(pk=profile.pk).exists())
+
     def access_check(self, user):
-        if self.is_visible and not self.is_private and not self.is_organization_private:
+        if self.is_visible and not self.before_public and not self.is_private and not self.is_organization_private:
             return
 
         if not user.is_authenticated:
-            if not self.is_visible:
+            if not self.is_visible or self.before_public:
                 raise self.Inaccessible()
             raise self.PrivateContest()
 
-        # If the user can view or edit all contests
         if user.has_perm('judge.see_private_contest') or user.has_perm('judge.edit_all_contest'):
             return
 
-        # User is organizer or curator for contest
-        if user.profile.id in self.editor_ids:
+        profile = user.profile
+        if profile.id in self.editor_ids:
             return
 
-        # User is tester for contest
-        if user.profile.id in self.tester_ids:
-            return
-
-        # Contest is not publicly visible
-        if not self.is_visible:
+        # A testing schedule temporarily restricts access to the invitation list.
+        # Never reveal the contest title in a private-contest error before release.
+        if self.before_public:
+            if self.is_invited(profile):
+                return
             raise self.Inaccessible()
 
-        if self.view_contest_scoreboard.filter(id=user.profile.id).exists():
+        if profile.id in self.tester_ids:
+            return
+        if not self.is_visible:
+            raise self.Inaccessible()
+        if self.view_contest_scoreboard.filter(pk=profile.pk).exists():
             return
 
-        in_org = self.organizations.filter(id__in=user.profile.organizations.all()).exists()
-        in_users = self.private_contestants.filter(id=user.profile.id).exists()
-
-        if not self.is_private and self.is_organization_private:
-            if in_org:
-                return
+        if self.is_private and not self.private_contestants.filter(pk=profile.pk).exists():
             raise self.PrivateContest()
-
-        if self.is_private and not self.is_organization_private:
-            if in_users:
-                return
-            raise self.PrivateContest()
-
-        if self.is_private and self.is_organization_private:
-            if in_org and in_users:
-                return
+        if self.is_organization_private and not self.organizations.filter(pk__in=profile.organizations.all()).exists():
             raise self.PrivateContest()
 
     def is_accessible_by(self, user):
@@ -594,10 +629,19 @@ class Contest(models.Model):
             return True
         return problem.is_public and not problem.is_organization_private
 
+    @staticmethod
+    def released_filter():
+        return Q(testing_start_time__isnull=True) | Q(start_time__lte=timezone.now())
+
+    @classmethod
+    def unreleased_ids(cls):
+        return cls.objects.exclude(cls.released_filter()).values('pk')
+
     @classmethod
     def get_public_contests(cls):
-        return cls.objects.filter(is_visible=True, is_organization_private=False, is_private=False) \
-                          .defer('description').distinct()
+        return cls.objects.filter(
+            cls.released_filter(), is_visible=True, is_organization_private=False, is_private=False,
+        ).defer('description').distinct()
 
     @classmethod
     def get_visible_contests(cls, user):
@@ -606,19 +650,11 @@ class Contest(models.Model):
 
         queryset = cls.objects.defer('description')
         if not (user.has_perm('judge.see_private_contest') or user.has_perm('judge.edit_all_contest')):
-            q = Q(is_visible=True)
-            q &= (
-                Q(view_contest_scoreboard=user.profile) |
-                Q(is_organization_private=False, is_private=False) |
-                Q(is_organization_private=False, is_private=True, private_contestants=user.profile) |
-                Q(is_organization_private=True, is_private=False, organizations__in=user.profile.organizations.all()) |
-                Q(is_organization_private=True, is_private=True, organizations__in=user.profile.organizations.all(),
-                  private_contestants=user.profile)
-            )
-
-            q |= Q(authors=user.profile)
-            q |= Q(curators=user.profile)
-            q |= Q(testers=user.profile)
+            released = cls.released_filter()
+            org = Q(is_organization_private=False) | Q(organizations__in=user.profile.organizations.all())
+            invited = Q(private_contestants=user.profile) | (released & Q(is_private=False))
+            q = Q(is_visible=True) & ((org & invited) | (released & Q(view_contest_scoreboard=user.profile)))
+            q |= Q(authors=user.profile) | Q(curators=user.profile) | (released & Q(testers=user.profile))
             queryset = queryset.filter(q)
         return queryset.distinct()
 
@@ -753,7 +789,15 @@ class ContestParticipation(models.Model):
     @cached_property
     def start(self):
         contest = self.contest
-        return contest.start_time if contest.time_limit is None and (self.live or self.spectate) else self.real_start
+        if contest.time_limit is None and (self.live or self.spectate):
+            return contest.start_time
+        if self.live and contest.testing_start_time and not self.pre_registered:
+            return max(self.real_start, contest.start_time)
+        return self.real_start
+
+    def elapsed_seconds(self, submitted_at):
+        # Keep actual submission dates for attempt order, rejudges and freeze.
+        return max(0, (submitted_at - self.start).total_seconds())
 
     @cached_property
     def end_time(self):
@@ -768,7 +812,7 @@ class ContestParticipation(models.Model):
         if self.pre_registered:
             return contest.end_time
         return contest.end_time if contest.time_limit is None else \
-            min(self.real_start + contest.time_limit, contest.end_time)
+            min(self.start + contest.time_limit, contest.end_time)
 
     @cached_property
     def _now(self):
@@ -777,6 +821,8 @@ class ContestParticipation(models.Model):
 
     @property
     def ended(self):
+        if self.live and self.contest.testing_start_time:
+            return self._now >= self.end_time
         return self.end_time is not None and self.end_time < self._now
 
     @property

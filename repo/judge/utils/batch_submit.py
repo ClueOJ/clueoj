@@ -14,7 +14,7 @@ class QueueFull(Exception):
 
 
 def ongoing(contest):
-    if not contest.start_time <= timezone.now() < contest.end_time:
+    if not contest.opens_at <= timezone.now() < contest.end_time:
         raise ValidationError('Contest chưa bắt đầu hoặc đã kết thúc.')
 
 
@@ -28,18 +28,18 @@ def validate_item(contest, item, profile=None):
     user = profile.user
     if not user.is_active:
         raise ValidationError('Tài khoản đã bị khóa.')
-    if not contest.is_accessible_by(user):
+    if not contest.is_accessible_by(user) or (contest.is_testing and not contest.is_invited(profile)):
         raise ValidationError('User không có quyền truy cập contest.')
     if contest.banned_users.filter(pk=profile.pk).exists():
         raise ValidationError('User bị cấm tham gia contest.')
-    if profile.pk in contest.editor_ids or profile.pk in contest.tester_ids:
+    if profile.pk in contest.editor_ids or contest.is_spectating_tester(profile):
         raise ValidationError('Tác giả/tester chỉ được spectate; không thể nộp vào lượt thi chính thức.')
     participation = ContestParticipation.objects.filter(contest=contest, user=profile, virtual=0).first()
     if participation and participation.is_disqualified:
         raise ValidationError('Lượt thi đã bị loại.')
     if participation and not participation.pre_registered and participation.end_time <= timezone.now():
         raise ValidationError('Lượt thi chính thức của user đã hết giờ.')
-    if participation is None and contest.require_registration and not contest.can_register:
+    if participation is None and contest.require_registration and not contest.can_register and not contest.is_testing:
         raise ValidationError('User chưa đăng ký và contest đã đóng đăng ký.')
     cp = ContestProblem.objects.select_related('problem').filter(
         contest=contest, problem__code=item.problem_code).first()
@@ -102,7 +102,7 @@ def admit_item(item_id):
         sub = Submission.objects.create(user=profile, problem=cp.problem, language=language,
                                         contest_object=contest, locked_after=contest.locked_after)
         # Check actual admission timestamp; rollback transitions at the deadline.
-        if not contest.start_time <= sub.date < min(contest.end_time, participation.end_time):
+        if not contest.opens_at <= sub.date < min(contest.end_time, participation.end_time):
             raise ValidationError('Contest hoặc lượt thi đã hết giờ trước khi nhận bài.')
         ContestSubmission.objects.create(submission=sub, problem=cp, participation=participation)
         SubmissionSource.objects.create(submission=sub, source=item.source)

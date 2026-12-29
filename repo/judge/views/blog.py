@@ -182,10 +182,10 @@ class PostList(PostListBase):
         now = timezone.now()
 
         visible_contests = Contest.get_visible_contests(self.request.user).filter(is_visible=True) \
-                                  .order_by('start_time')
+                                  .alias(opens_at=Coalesce('testing_start_time', 'start_time')).order_by('opens_at')
 
-        context['current_contests'] = visible_contests.filter(start_time__lte=now, end_time__gt=now)
-        context['future_contests'] = visible_contests.filter(start_time__gt=now)
+        context['current_contests'] = visible_contests.filter(opens_at__lte=now, end_time__gt=now)
+        context['future_contests'] = visible_contests.filter(opens_at__gt=now)
 
         context['top_pp_users'] = self.get_top_pp_users()
         context['top_contrib'] = self.get_top_contributors()

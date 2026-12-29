@@ -870,7 +870,7 @@ class OrganizationHome(TitleMixin, PublicOrganizationMixin, PostListBase):
 
         see_private_contest = user.has_perm('judge.see_private_contest') or user.has_perm('judge.edit_all_contest')
         if context['is_member'] or see_private_contest:
-            new_contests = Contest.objects.filter(
+            new_contests = Contest.get_visible_contests(user).filter(
                 is_visible=True, is_organization_private=True,
                 organizations=self.object) \
                 .order_by('-end_time', '-id')

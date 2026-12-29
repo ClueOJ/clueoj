@@ -135,7 +135,7 @@ class ContestList(QueryStringSortMixin, DiggPaginatorMixin, TitleMixin, ContestL
         present, active, future = [], [], []
         finished = set()
         for contest in self._get_queryset().exclude(end_time__lt=self._now):
-            if contest.start_time > self._now:
+            if contest.opens_at > self._now:
                 future.append(contest)
             else:
                 present.append(contest)
@@ -154,7 +154,7 @@ class ContestList(QueryStringSortMixin, DiggPaginatorMixin, TitleMixin, ContestL
 
         active.sort(key=attrgetter('end_time', 'key'))
         present.sort(key=attrgetter('end_time', 'key'))
-        future.sort(key=attrgetter('start_time'))
+        future.sort(key=attrgetter('opens_at'))
         context['active_participations'] = active
         context['current_contests'] = present
         context['future_contests'] = future
@@ -194,7 +194,7 @@ class ContestMixin(object):
     def is_tester(self):
         if not self.request.user.is_authenticated:
             return False
-        return self.request.profile.id in self.object.tester_ids
+        return self.object.is_spectating_tester(self.request.profile)
 
     @cached_property
     def can_edit(self):
@@ -281,7 +281,7 @@ class ContestDetail(ContestMixin, TitleMixin, CommentedDetailView):
         if self.object.use_clarifications:
             now = timezone.now()
             if self.object.is_in_contest(self.request.user) or \
-                    (self.object.start_time <= now and now <= self.object.end_time):
+                    (self.object.opens_at <= now and now <= self.object.end_time):
                 return True
 
         return super(ContestDetail, self).is_comment_locked()
@@ -390,7 +390,8 @@ class ContestClone(ContestMixin, PermissionRequiredMixin, TitleMixin, SingleObje
                 return self.form_invalid(form)
 
             tags = list(contest.tags.all())
-            private_contestants = list(contest.private_contestants.all())
+            private_contestants = [] if contest.testing_start_time and not contest.is_private else list(
+                contest.private_contestants.all())
             view_contest_scoreboard = list(contest.view_contest_scoreboard.all())
             contest_problems = list(contest.contest_problems.all())
             links = {cp.pk: cp.problem_id for cp in contest_problems}
@@ -403,6 +404,7 @@ class ContestClone(ContestMixin, PermissionRequiredMixin, TitleMixin, SingleObje
 
             contest.pk = None
             contest.is_visible = False
+            contest.testing_start_time = None
             contest.user_count = 0
             contest.virtual_count = 0
             contest.locked_after = None
@@ -562,6 +564,8 @@ class ContestJoin(LoginRequiredMixin, ContestMixin, SingleObjectMixin, View):
     def join_contest(self, request, access_code=None):
         contest = self.object
 
+        if contest.is_testing and not self.is_editor and not contest.is_invited(request.profile):
+            raise Http404()
         if not contest.can_join and not (self.is_editor or self.is_tester):
             return generic_message(request, _('Contest not ongoing'),
                                    _('"%s" is not currently ongoing.') % contest.name)
@@ -617,7 +621,8 @@ class ContestJoin(LoginRequiredMixin, ContestMixin, SingleObjectMixin, View):
                     contest=contest, user=profile, virtual=(SPECTATE if can_only_spectate else LIVE),
                 )
             except ContestParticipation.DoesNotExist:
-                if contest.require_registration and not contest.can_register and not can_only_spectate:
+                if (contest.require_registration and not contest.can_register
+                        and not contest.is_testing and not can_only_spectate):
                     return generic_message(request, _('Not registered'),
                                            _('You are not registered for this contest.'))
 
@@ -800,7 +805,7 @@ class ContestStats(TitleMixin, ContestMixin, DetailView):
         if not self.object.can_see_full_submission_list(self.request.user):
             raise Http404()
 
-        queryset = Submission.visible.filter(contest_object=self.object, date__gt=self.object.start_time)
+        queryset = Submission.visible.filter(contest_object=self.object, date__gte=self.object.opens_at)
 
         ac_count = Count(Case(When(result='AC', then=Value(1)), output_field=IntegerField()))
         ac_rate = CombinedExpression(ac_count / Count('problem'), '*', Value(100.0), output_field=FloatField())
@@ -887,6 +892,17 @@ def make_contest_ranking_profile(contest, participation, contest_problems, first
 def base_contest_ranking_list(contest, problems, queryset, frozen=False):
     queryset = queryset.select_related('user__user', 'rating').defer('user__about', 'user__organizations__about')
     first_solves, total_ac = contest.format.get_first_solves_and_total_ac(problems, queryset, frozen)
+    if contest.testing_start_time and contest.format_name in ('icpc', 'vnoj') and any(first_solves.values()):
+        # Equal displayed times must not give First AC to whoever currently ranks highest.
+        early = [p.pk for p in queryset if p.live and not p.pre_registered and p.real_start < contest.start_time]
+        solves = ContestSubmission.objects.filter(
+            participation_id__in=early, points=F('problem__points'), submission__date__lt=contest.start_time,
+        ).order_by('submission__date', 'submission_id').values_list('problem_id', 'participation_id')
+        earliest = {}
+        for problem_id, participation_id in solves:
+            if first_solves.get(str(problem_id)):
+                earliest.setdefault(str(problem_id), participation_id)
+        first_solves.update(earliest)
     users = [make_contest_ranking_profile(contest, participation, problems, first_solves, frozen) for participation
              in queryset]
     return users, total_ac
@@ -1110,6 +1126,8 @@ class ContestPublicRanking(ContestRanking):
     def get(self, request, *args, **kwargs):
         self.object = self.get_object()
         ranking_access_code = self.object.ranking_access_code
+        if self.object.before_public:
+            raise Http404()
         if not ranking_access_code or ranking_access_code != request.GET.get('code'):
             return generic_message(request, _('Ranking access code required'),
                                    _('You need to provide a valid ranking access code to access this page.'))
@@ -1606,7 +1624,9 @@ class EditContest(ContestMixin, LoginRequiredMixin, TitleMixin, UpdateView):
 
                 revisions.set_comment(_('Edited from site'))
                 revisions.set_user(self.request.user)
-                if {old_format, self.object.format_name}.intersection({'vnoj', 'ioi16'}):
+                if 'start_time' in form.changed_data:
+                    schedule_contest_rescore(self.object)
+                elif {old_format, self.object.format_name}.intersection({'vnoj', 'ioi16'}):
                     score_fields = {'format_name', 'frozen_last_minutes'}
                     if (form.format_config_changed or score_fields.intersection(form.changed_data)
                             or form_set.has_changed()):

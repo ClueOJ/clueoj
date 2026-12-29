@@ -92,7 +92,7 @@
                         </a>
                     </span>
                 {% endfor %}
-            {% elif contest.is_private %}
+            {% elif contest.before_public or contest.is_private %}
                 <span style="background-color: #666666; color: #ffffff" class="contest-tag">
                     <i class="fa fa-lock"></i> {{ _('private') }}
                 </span>
@@ -117,6 +117,10 @@
 
 {% macro time_left(contest) %}
     <div class="time time-left">
+        {% if contest.before_public %}
+            <strong>{{ _('Testing') }}</strong> {{ contest.testing_start_time|date(_("M j, Y, G:i")) }}<br>
+            {{ _('Public') }}
+        {% endif %}
         {% if contest.time_limit %}
             {{ contest.start_time|date(_("M j, Y, G:i")) }} -
             {{ contest.end_time|date(_("M j, Y, G:i")) }}
@@ -153,7 +157,7 @@
         <td><span>Already joined</span></td>
     {% else %}
         <td>
-            {% if contest.key in finished_contests or request.profile in contest.authors.all() or request.profile in contest.curators.all() or request.profile in contest.testers.all() %}
+            {% if contest.key in finished_contests or request.profile in contest.authors.all() or request.profile in contest.curators.all() or contest.is_spectating_tester(request.profile) %}
                 <form action="{{ url('contest_join', contest.key) }}" method="post">
                     {% csrf_token %}
                     <input type="submit" class="unselectable button full participate-button spectate-warning"
@@ -162,8 +166,8 @@
             {% else %}
                 <form action="{{ url('contest_join', contest.key) }}" method="post">
                     {% csrf_token %}
-                    <input type="submit" class="unselectable button full participate-button join-warning"
-                        value="{{ _('Join') }}">
+                    <input type="submit" class="unselectable button full participate-button{% if not contest.is_testing %} join-warning{% endif %}"
+                        value="{{ _('Join early') if contest.is_testing else _('Join') }}">
                 </form>
             {% endif %}
         </td>
@@ -172,7 +176,7 @@
 
 {% macro contest_register(contest, request) %}
     <td>
-        {% if request.profile not in contest.authors.all() and request.profile not in contest.curators.all() and request.profile not in contest.testers.all() %}
+        {% if request.profile not in contest.authors.all() and request.profile not in contest.curators.all() and not contest.is_spectating_tester(request.profile) %}
             {% if request.profile and contest.id in request.profile.registered_contest_ids %}
                 <span style="color: #87ab69"><b>Already registered</b></span>
             {% elif not contest.can_register %}
@@ -268,7 +272,7 @@
                         <td>
                             {{ user_count(contest, request.user) }}
                         </td>
-                        {% if not contest.require_registration or contest.can_register %}
+                        {% if contest.is_testing or not contest.require_registration or contest.can_register %}
                             {{ contest_join(contest, request, finished_contests) }}
                         {% else %}
                             {{ contest_register(contest, request) }}

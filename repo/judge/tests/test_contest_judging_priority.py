@@ -1,3 +1,5 @@
+import json
+
 from django.contrib.admin.models import LogEntry
 from django.test import TestCase
 from django.urls import reverse
@@ -31,6 +33,7 @@ class ContestJudgingPriorityTests(TestCase):
             'scoreboard_visibility': self.contest.scoreboard_visibility,
             'scoreboard_cache_timeout': self.contest.scoreboard_cache_timeout,
             'format_name': self.contest.format_name, 'frozen_last_minutes': self.contest.frozen_last_minutes,
+            'format_config': json.dumps(page.context['adminform'].form.instance.format_config),
             'points_precision': self.contest.points_precision, 'priority_judging': 'on' if enabled else '',
             '_save': 'Save',
         }

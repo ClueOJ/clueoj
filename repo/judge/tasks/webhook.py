@@ -80,6 +80,8 @@ def on_new_comment(comment_id):
         return
 
     comment = Comment.objects.get(pk=comment_id)
+    if comment.page.startswith('c:') and Contest.unreleased_ids().filter(key=comment.page[2:]).exists():
+        return
     url = settings.SITE_FULL_URL + comment.get_absolute_url()
     send_webhook(webhook, f'New comment {url}', comment.body[:200], comment.author)
 
@@ -125,6 +127,8 @@ def on_new_contest(contest_key=None, *, contest_id=None):
         return
 
     contest = Contest.objects.get(**({'pk': contest_id} if contest_id is not None else {'key': contest_key}))
+    if contest.before_public:
+        return
     author = contest.authors.first()
 
     url = settings.SITE_FULL_URL + contest.get_absolute_url()

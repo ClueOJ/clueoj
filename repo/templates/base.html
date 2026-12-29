@@ -321,6 +321,8 @@
             {{ current_contest.name }} -
             {% if request.participation.spectate %}
                 {{ _('spectating') }}
+            {% elif current_contest.is_testing %}
+                {{ _('Testing') }} · {{ _('Public') }} {{ current_contest.start_time|date(_("M j, Y, G:i")) }}
             {% elif request.participation.end_time %}
                 <div id="contest-time-remaining" data-secs="{{ request.participation.time_remaining|seconds }}">
                     {{ request.participation.time_remaining|timedelta("localized") }}

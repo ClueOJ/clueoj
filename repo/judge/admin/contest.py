@@ -178,8 +178,8 @@ class ContestAdmin(NoBatchDeleteMixin, VersionAdmin):
                                     'run_pretests_only', 'has_hidden_subtasks', 'show_number_of_submission', 'offline_mode', 'locked_after', 'scoreboard_visibility',
                                     'ranking_access_code', 'scoreboard_cache_timeout', 'show_submission_list',
                                     'points_precision', 'banned_judges', 'max_pending_submissions', 'priority_judging')}),
-        (_('Scheduling'), {'fields': ('start_time', 'end_time', 'registration_start', 'registration_end',
-                                      'time_limit')}),
+        (_('Scheduling'), {'fields': ('testing_start_time', 'start_time', 'end_time',
+                                      'registration_start', 'registration_end', 'time_limit')}),
         (_('Details'), {'fields': ('description', 'og_image', 'logo_override_image', 'tags', 'summary')}),
         (_('Format'), {'fields': ('format_name', 'vnoj_score_only', 'vnoj_lso', 'vnoj_penalty',
                                  'vnoj_secondary_tiebreaker', 'frozen_last_minutes', 'format_config',
@@ -264,7 +264,7 @@ class ContestAdmin(NoBatchDeleteMixin, VersionAdmin):
     def save_related(self, request, form, formsets, change):
         super().save_related(request, form, formsets, change)
         form.cleaned_data['banned_users'].filter(current_contest__contest=form.instance).update(current_contest=None)
-        score_fields = {'frozen_last_minutes', 'format_name'}
+        score_fields = {'start_time', 'frozen_last_minutes', 'format_name'}
         if (form.format_config_changed or score_fields.intersection(form.changed_data)
                 or any(formset.has_changed() for formset in formsets)):
             schedule_contest_rescore(form.instance)
