@@ -89,8 +89,9 @@ class ContestListMixin(object):
                 self.hide_private_contests = self.request.session.get('hide_private_contests', False)
 
         queryset = Contest.get_visible_contests(self.request.user)
-        if self.hide_private_contests:
-            queryset = queryset.filter(is_organization_private=False)
+        if self.hide_private_contests and self.request.user.is_authenticated:
+            profile = self.request.profile
+            queryset = queryset.filter(Q(is_organization_private=False) | Q(authors=profile) | Q(curators=profile))
 
         return queryset
 
