@@ -301,6 +301,13 @@ class AuthoringAPITests(TestCase):
                               [self.actor.username, self.other_superuser.username])
         self.assertEqual(self.post_json('authoring_create_draft', self.draft).status_code, 409)
 
+    def test_draft_memory_limit_in_kib(self):
+        self.draft['memory_limit'] = 1536 * 1024 + 1
+        response = self.post_json('authoring_create_draft', self.draft)
+        self.assertEqual(response.status_code, 400, response.content)
+        self.draft['memory_limit'] = 1536 * 1024
+        self.assertEqual(self.create().memory_limit, 1536 * 1024)
+
     def test_upload_image_uses_internal_martor_storage(self):
         url = reverse('authoring_upload_image')
         self.token.scopes = [MCPAction.UPLOAD_IMAGE]
