@@ -15,6 +15,34 @@ blocks remote judging. The bridge checks this for automatic scheduling, queued
 jobs, explicitly selected judges, and before sending a submission. If no eligible
 judge is available, the submission remains queued under the existing scheduler.
 
+## Reserve a judge for submissions that explicitly select it
+
+Apply migration `0300_judge_manual_only` and update the web, workers and bridge
+before connecting a reserved judge. Existing judges keep automatic scheduling.
+
+1. In Django admin, grant **Chọn máy chấm** (`judge.select_judge`) to the users
+   or groups who may choose a judge on **Submit**. This permission covers all
+   judges. Problem editing alone no longer grants access to the selector.
+   Superusers retain access. Normal submission and contest rules still apply.
+2. With the judge offline, enable **Manual selection only**. For a worker with
+   its own cache also enable **Remote judge**. Leave **Disable judge** and
+   **Block judge** off, then reconnect. Follow the [deployment guide](judge-deployment.md)
+   and use `--no-watchdog`.
+3. Choose the judge on **Submit**. The default **Automatic** option excludes
+   reserved machines. If only reserved machines support a language, the form
+   requires an explicit choice for that language.
+
+A busy target keeps the submission queued for that same judge. A retry during
+remote data preparation preserves the target, including after a disconnect.
+Cancel a waiting run if the machine will stay offline. Rejudges and invocations
+use automatic scheduling. Stop reserved workers before reverting to an older
+bridge that does not understand this flag.
+
+The remote worker downloads a dataset when assigned a submission and reuses
+its verified cache. Selecting it for a third problem can download a third
+dataset. This mode imposes no problem allowlist, cache size cap or automatic
+eviction. Monitor free space for staging as well as existing datasets.
+
 ## Verified remote judging
 
 Remote judging is disabled by default (`REMOTE_JUDGING_ENABLED=False`). Existing

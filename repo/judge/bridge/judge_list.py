@@ -67,8 +67,7 @@ class JudgeList(object):
                     if node.value.priority == max_priority:
                         return
                     priority = node.value.priority + 1
-                elif priority >= REJUDGE_PRIORITY and self.count_not_disabled() > 1 and sum(
-                        not judge.working and not judge.is_disabled for judge in self.judges) <= 1:
+                elif priority >= REJUDGE_PRIORITY and self._reserve_last_automatic_judge():
                     return
                 else:
                     id, problem, language, source, judge_id, banned_judges = node.value
@@ -102,8 +101,12 @@ class JudgeList(object):
                         break
                 node = node.next
 
-    def count_not_disabled(self):
-        return sum(not judge.is_disabled for judge in self.judges)
+    def _automatic_judges(self):
+        return [judge for judge in self.judges if not judge.is_disabled and not judge.manual_only]
+
+    def _reserve_last_automatic_judge(self):
+        automatic = self._automatic_judges()
+        return len(automatic) > 1 and sum(not judge.working for judge in automatic) <= 1
 
     def register(self, judge):
         with self.lock:
@@ -164,12 +167,10 @@ class JudgeList(object):
                     self.arrivals.pop(sub, None)
             self.judges.discard(judge)
 
-            # Since we reserve a judge for high priority submissions when there are more than one,
-            # we'll need to start judging if there is exactly one judge and it's free.
-            if len(self.judges) == 1:
-                judge = next(iter(self.judges))
-                if not judge.working:
-                    self._handle_free_judge(judge)
+            # Release the rejudge reservation when only one automatic judge remains.
+            automatic = self._automatic_judges()
+            if len(automatic) == 1 and not automatic[0].working:
+                self._handle_free_judge(automatic[0])
 
     def __iter__(self):
         return iter(self.judges)
@@ -247,7 +248,8 @@ class JudgeList(object):
             candidates = []
             # With no free slot we can enqueue without touching the DB. Otherwise
             # count busy compatible judges too, to reserve the last slot on rejudge.
-            if any(not judge.working and not judge.is_disabled for judge in self.judges):
+            if any(not judge.working and not judge.is_disabled and (judge_id or not judge.manual_only)
+                   for judge in self.judges):
                 candidates = [
                     judge for judge in self.judges
                     if judge.name not in banned_judges and

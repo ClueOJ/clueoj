@@ -10,10 +10,12 @@ from judge.judgeapi import _recv_exact
 class JudgeHandlerTestCase(unittest.TestCase):
     @patch('judge.bridge.judge_handler.Judge.objects.get')
     def test_handshake_uses_registered_name_for_judge_bans(self, lookup):
-        lookup.return_value = SimpleNamespace(name='Judge-A', auth_key='secret', is_blocked=False)
+        lookup.return_value = SimpleNamespace(name='Judge-A', auth_key='secret', is_blocked=False,
+                                              is_disabled=False, manual_only=True)
         handler = object.__new__(JudgeHandler)
         self.assertTrue(handler._authenticate('judge-a', 'secret'))
         self.assertEqual(handler.name, 'Judge-A')
+        self.assertTrue(handler.manual_only)
 
     def make_handler(self):
         handler = object.__new__(JudgeHandler)

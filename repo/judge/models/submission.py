@@ -220,14 +220,14 @@ class Submission(models.Model):
         contest = getattr(self, 'contest', None)
         return self.problem.banned_judges_for(contest.participation if contest else None)
 
-    def _needs_local_restore_for_bans(self):
+    def _needs_local_restore_for_routing(self):
         from judge.models import Judge
 
-        # Only restore if a ban removes the last eligible remote and there
-        # is a local judge to use. Busy or offline remotes alone do not count.
+        # Restore when routing restrictions exclude every capable remote and
+        # an automatic local judge can take the job. Offline hosts do not count.
         capable = Judge.objects.filter(online=True, is_disabled=False, is_blocked=False, runtimes=self.language_id)
         remote = models.Q(is_remote=True, supports_remote_data=True)
-        allowed = ~models.Q(pk__in=self.banned_judges)
+        allowed = models.Q(manual_only=False) & ~models.Q(pk__in=self.banned_judges)
         counts = capable.aggregate(
             remotes=models.Count('pk', filter=remote),
             allowed_remotes=models.Count('pk', filter=remote & allowed),
@@ -263,7 +263,7 @@ class Submission(models.Model):
                     name=selected, is_remote=False).exists()
                 wait_for_remote = (not local_usable and not explicit_local and
                                    can_wait_for_remote_data(self.problem))
-                if wait_for_remote and not selected and self._needs_local_restore_for_bans():
+                if wait_for_remote and not selected and self._needs_local_restore_for_routing():
                     wait_for_remote = False
                 # Missing VDS data can wait for remote bootstrap/availability.
                 # Never trigger a local restore merely because remote is busy.

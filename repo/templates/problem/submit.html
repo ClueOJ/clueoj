@@ -88,22 +88,28 @@
                     dropdown.attr('id', 'judge-select2');
                 });
 
-                var remoteJudgeLanguages = new Map({{ form.remote_judge_languages.items()|list|tojson }});
-                if (remoteJudgeLanguages.size) {
+                var judgeLanguages = new Map({{ form.judge_languages.items()|list|tojson }});
+                if (judgeLanguages.size) {
+                    var manualLanguages = new Set({{ form.manual_language_ids|list|tojson }});
                     var $judge = $('select#id_judge');
                     var judgeOptions = $judge.children('option').get();
+                    function updateJudgeHint() {
+                        var needsJudge = manualLanguages.has(Number($('#id_language').val()));
+                        $('#manual-judge-required').toggle(needsJudge && !$judge.val());
+                    }
                     function updateJudgeOptions() {
                         var languageId = Number($('#id_language').val());
                         var selectedJudge = $judge.val();
                         var availableOptions = judgeOptions.filter(function (option) {
-                            return !remoteJudgeLanguages.has(option.value) ||
-                                remoteJudgeLanguages.get(option.value).includes(languageId);
+                            return !option.value || judgeLanguages.get(option.value).includes(languageId);
                         });
                         $judge.children('option').detach();
                         $judge.append(availableOptions).val(selectedJudge);
                         if ($judge.val() === null) $judge.val('');
                         $judge.trigger('change.select2');
+                        updateJudgeHint();
                     }
+                    $judge.on('change', updateJudgeHint);
                     $('#id_language').on('change', updateJudgeOptions);
                     updateJudgeOptions();
                 }
@@ -368,6 +374,11 @@
             <span style="color: red">{{ _('No judge is available for this problem.') }}</span>
         {% else %}
             <div class="submit-bar">
+                {% if form.manual_language_ids %}
+                    <span id="manual-judge-required" style="display: none">
+                        {{ _('Select a judge for this language.') }}
+                    </span>
+                {% endif %}
                 {{ form.judge }}
                 <input type="submit" value="{{ _('Submit!') }}" class="button"
                        {% if request.in_contest and submission_limit and not submissions_left %}disabled{% endif %}>

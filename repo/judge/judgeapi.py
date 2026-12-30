@@ -219,14 +219,17 @@ def _send_submission(submission, rejudge, batch_rejudge, judge_id, dispatch_id=N
     contest_submission = getattr(submission, 'contest', None)
     banned_judges = list(submission.banned_judges.values_list('name', flat=True))
     judge_problem_code = (submission.problem.mirror_of or submission.problem).code
-    if banned_judges and submission.status == 'P':
-        # Storage claimed this run, but a ban may leave it waiting for a judge.
+    is_invocation = hasattr(submission, 'invocation_item')
+    if rejudge or batch_rejudge or is_invocation:
+        judge_id = None
+    if (judge_id or banned_judges) and submission.status == 'P':
+        # A busy target or a ban can leave a storage-claimed run waiting in the queue.
         # Release the claim before sending so we cannot overwrite a judge's ACK.
         if not pending.filter(status='P').update(status='QU', judged_on=None):
             return False
         submission.status = 'QU'
 
-    if hasattr(submission, 'invocation_item'):
+    if is_invocation:
         priority = DEFAULT_PRIORITY
     elif submission.is_running_priority_contest:
         priority = CONTEST_SUBMISSION_PRIORITY if rejudge or batch_rejudge else SELECTED_CONTEST_PRIORITY

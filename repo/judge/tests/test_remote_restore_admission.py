@@ -137,6 +137,34 @@ class RemoteRestoreAdmissionTests(TestCase):
     def test_explicit_local_keeps_restore_behavior(self):
         self.assert_legacy_restore(judge_id=self.local.name)
 
+    def test_targeted_storage_retry_releases_claim_and_preserves_destination(self):
+        from judge.tasks.storage import storage_retry_judge_submission
+
+        sub = self.submission()
+        reply = {'name': 'submission-received', 'submission-id': sub.pk}
+        with patch('judge.utils.storage_client.ensure_problem_ready',
+                   side_effect=[{'state': 'restoring'}, {'ready': True}]), \
+                patch('judge.tasks.storage.storage_retry_judge_submission.apply_async') as retry, \
+                patch('judge.judgeapi.judge_request', return_value=reply) as send:
+            with self.captureOnCommitCallbacks(execute=True):
+                sub.judge(judge_id=self.local.name)
+            send.assert_not_called()
+            with self.captureOnCommitCallbacks(execute=True):
+                storage_retry_judge_submission(sub.pk, **retry.call_args.kwargs['kwargs'])
+        sub.refresh_from_db()
+        self.assertEqual(sub.status, 'QU')
+        self.assertEqual(send.call_args.args[0]['judge-id'], self.local.name)
+
+    def test_manual_only_remote_is_not_automatic_capacity_for_archived_data(self):
+        Judge.objects.filter(pk=self.local.pk).update(online=True)
+        Judge.objects.filter(pk=self.remote.pk).update(online=True, supports_remote_data=True, manual_only=True)
+        self.local.runtimes.add(self.language)
+        self.remote.runtimes.add(self.language)
+        self.assert_legacy_restore()
+        self.assert_no_restore(self.submission(), judge_id=self.remote.name)
+        Judge.objects.filter(pk=self.local.pk).update(manual_only=True)
+        self.assert_no_restore(self.submission())
+
     @override_settings(REMOTE_JUDGING_ENABLED=False)
     def test_deferred_rejudge_does_not_reuse_previous_dispatch_token(self):
         submission = self.submission(status='D')

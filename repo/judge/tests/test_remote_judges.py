@@ -9,10 +9,11 @@ from judge.admin.runtime import JudgeAdmin
 from judge.bridge.django_handler import DjangoHandler
 from judge.bridge.judge_handler import JudgeHandler
 from judge.bridge.judge_list import DeferredSubmission, JudgeList
-from judge.judge_priority import REJUDGE_PRIORITY
+from judge.judge_priority import BATCH_REJUDGE_PRIORITY, DEFAULT_PRIORITY, REJUDGE_PRIORITY
 from judge.models import (Judge, Language, Problem, ProblemDataManifest, StorageProblemUsage, Submission,
                           SubmissionSource)
 from judge.models.tests.util import create_problem, create_user
+from judge.tests.remote_migrations import replay_remote_migration
 from judge.utils.remote_data import CAPABILITY, manifest_digest
 
 
@@ -33,7 +34,8 @@ class RemoteJudgeRoutingTests(TestCase):
         handler = object.__new__(JudgeHandler)
         handler.name = judge.name
         handler.capabilities = {CAPABILITY}
-        handler.is_disabled = False
+        handler.is_disabled = judge.is_disabled
+        handler.manual_only = judge.manual_only
         handler.problems = {self.root.code: 0, self.mirror.code: 0}
         handler.executors = {self.language.key: {}}
         handler._working = False
@@ -45,6 +47,72 @@ class RemoteJudgeRoutingTests(TestCase):
 
     def submission(self, problem):
         return Submission.objects.create(problem=problem, user=self.user.profile, language=self.language)
+
+    @patch('judge.bridge.judge_handler.threading.Thread')
+    def test_manual_only_policy_is_active_before_registration_drains_queue(self, thread):
+        Judge.objects.filter(pk=self.remote.pk).update(manual_only=True)
+        remote = self.handler(self.remote)
+        remote.client_address = ('127.0.0.1', 9999)
+        remote.submit = Mock()
+        judges = remote.judges
+        automatic = self.submission(self.root)
+        targeted = self.submission(self.mirror)
+        judges.judge(automatic.pk, self.root.code, self.language.key, 'source', None, DEFAULT_PRIORITY)
+        judges.judge(targeted.pk, self.root.code, self.language.key, 'source', remote.name, DEFAULT_PRIORITY)
+        remote.on_handshake({'id': self.remote.name, 'key': self.remote.auth_key, 'problems': [],
+                             'executors': {self.language.key: []}, 'capabilities': [CAPABILITY]})
+        remote.submit.assert_called_once_with(targeted.pk, self.root.code, self.language.key, 'source')
+        self.assertIn(automatic.pk, judges.node_map)
+
+    def test_manual_only_skips_automatic_work_and_accepts_only_its_own_target(self):
+        self.remote.manual_only = True
+        remote = self.handler(self.remote)
+        remote.submit = Mock()
+        judges = remote.judges
+        judges.register(remote)
+        for priority in (DEFAULT_PRIORITY, REJUDGE_PRIORITY, BATCH_REJUDGE_PRIORITY):
+            job = self.submission(self.root)
+            judges.judge(job.pk, self.root.code, self.language.key, 'source', None, priority)
+        other = self.submission(self.root)
+        judges.judge(other.pk, self.root.code, self.language.key, 'source', self.local.name, DEFAULT_PRIORITY)
+        judges.retry_queued()
+        remote.submit.assert_not_called()
+        targeted = self.submission(self.mirror)
+        judges.judge(targeted.pk, self.root.code, self.language.key, 'source', remote.name, DEFAULT_PRIORITY)
+        remote.submit.assert_called_once_with(targeted.pk, self.root.code, self.language.key, 'source')
+
+    @patch('judge.models.submission._problem_data_local_usable', return_value=True)
+    def test_busy_manual_judge_keeps_target_on_retry_and_respects_abort_and_disable(self, local_data):
+        self.remote.manual_only = True
+        remote, local = self.handler(self.remote), self.handler(self.local)
+        remote._working = 999
+        remote.submit, local.submit = Mock(), Mock()
+        judges = remote.judges
+        judges.judges.update((remote, local))
+        aborted, pending = self.submission(self.root), self.submission(self.root)
+        for job in (aborted, pending):
+            judges.judge(job.pk, self.root.code, self.language.key, 'source', remote.name, DEFAULT_PRIORITY)
+        self.assertEqual(set(judges.node_map), {aborted.pk, pending.pk})
+        judges.abort(aborted.pk)
+        judges.update_disable_judge(remote.name, True)
+        remote._working = False
+        judges.retry_queued()
+        remote.submit.assert_not_called()
+        local.submit.assert_not_called()
+        judges.update_disable_judge(remote.name, False)
+        remote.submit.assert_called_once_with(pending.pk, self.root.code, self.language.key, 'source')
+
+    @override_settings(STORAGE_ENSURE_READY_ENABLED=False)
+    def test_rejudging_a_targeted_submission_does_not_reuse_the_target(self):
+        for options in ({'rejudge': True}, {'batch_rejudge': True}):
+            sub = self.submission(self.root)
+            Submission.objects.filter(pk=sub.pk).update(status='D', judged_on=self.remote)
+            SubmissionSource.objects.create(submission=sub, source='print(1)')
+            response = {'name': 'submission-received', 'submission-id': sub.pk}
+            with patch('judge.judgeapi.judge_request', return_value=response) as dispatch, \
+                    self.captureOnCommitCallbacks(execute=True):
+                sub.judge(judge_id=self.remote.name, **options)
+            self.assertIsNone(dispatch.call_args.args[0]['judge-id'])
 
     @override_settings(STORAGE_ENSURE_READY_ENABLED=True, STORAGE_PLATFORM_ENABLED=False)
     @patch('judge.models.submission._problem_data_local_usable', return_value=True)
@@ -405,12 +473,16 @@ class RemoteJudgeAdminTests(TestCase):
         self.request.user = create_user(username='judgeadmin', is_staff=True, is_superuser=True)
 
     def test_admin_exposes_type_and_bulk_actions(self):
+        self.assertIn('manual_only', self.model_admin.get_form(self.request).base_fields)
+        self.assertIn('manual_only', self.model_admin.list_display)
+        self.assertIn('manual_only', self.model_admin.list_filter)
         self.assertIn('is_remote', self.model_admin.get_form(self.request).base_fields)
         self.assertIn('is_remote', self.model_admin.list_display)
         self.assertEqual(set(self.model_admin.actions), {'mark_local', 'mark_remote'})
 
     def test_type_is_readonly_for_online_judge(self):
         judge = Judge.objects.create(name='online', auth_key='key', online=True)
+        self.assertNotIn('manual_only', self.model_admin.get_form(self.request, judge).base_fields)
         self.assertIn('is_remote', self.model_admin.get_readonly_fields(self.request, judge))
         self.assertNotIn('is_remote', self.model_admin.get_form(self.request, judge).base_fields)
 
@@ -431,17 +503,26 @@ class RemoteJudgeAdminTests(TestCase):
 
 class RemoteJudgeMigrationTests(TransactionTestCase):
     def test_upgrade_marks_existing_judges_local_and_preserves_authentication(self):
-        before = [('judge', '0258_invocation_source_unique_filename')]
+        judge = Judge.objects.create(name='existing-judge', auth_key='unchanged-key', online=True, is_remote=True)
+        replay_remote_migration('0259_judge_is_remote')
+        judge.refresh_from_db()
+        self.assertFalse(judge.is_remote)
+        self.assertEqual(judge.auth_key, 'unchanged-key')
+        self.assertTrue(judge.online)
+
+    def test_manual_only_upgrade_keeps_existing_remote_automatic(self):
+        before = [('judge', '0299_raise_problem_memory_limit')]
         executor = MigrationExecutor(connection)
         latest = executor.loader.graph.leaf_nodes()
-        executor.migrate(before)
         try:
+            executor.migrate(before)
             old_judge = executor.loader.project_state(before).apps.get_model('judge', 'Judge')
-            old_judge.objects.create(name='existing-judge', auth_key='unchanged-key', online=True)
+            old_judge.objects.create(name='existing-judge', auth_key='unchanged-key', online=True, is_remote=True)
         finally:
             executor = MigrationExecutor(connection)
             executor.migrate(latest)
         judge = Judge.objects.get(name='existing-judge')
-        self.assertFalse(judge.is_remote)
+        self.assertTrue(judge.is_remote)
+        self.assertFalse(judge.manual_only)
         self.assertEqual(judge.auth_key, 'unchanged-key')
         self.assertTrue(judge.online)
