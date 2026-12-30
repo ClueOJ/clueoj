@@ -8,8 +8,7 @@ from unittest.mock import Mock, patch
 
 from django.core import signing
 from django.core.exceptions import ValidationError
-from django.db import close_old_connections, connection
-from django.db.migrations.executor import MigrationExecutor
+from django.db import close_old_connections
 from django.test import TestCase, TransactionTestCase, override_settings
 from django.urls import reverse
 
@@ -20,6 +19,7 @@ from judge.models import (Judge, Language, Problem, ProblemDataManifest, Problem
 from judge.models.tests.util import create_problem, create_user
 from judge.tasks.remote_data import check_remote_data, sync_remote_data
 from judge.tests import test_test_data_lock
+from judge.tests.remote_migrations import replay_remote_migration
 from judge.utils.remote_data import (CAPABILITY, TICKET_SALT, build_manifest, can_wait_for_remote_data, manifest_digest,
                                      publish_manifest)
 from judge.utils.test_data_lock import locked_problem, unlock_tests
@@ -61,6 +61,7 @@ class RemoteFixtures:
         handler = object.__new__(JudgeHandler)
         handler.name, handler.judge = judge.name, judge
         handler.is_disabled = False
+        handler.manual_only = judge.manual_only
         handler.problems, handler.executors = {}, {Language.get_python3().key: {}}
         handler.capabilities = {CAPABILITY}
         handler._working = False
@@ -493,6 +494,25 @@ class RemoteRoutingAndEndpointTests(RemoteFixtures, TestCase):
         sub.refresh_from_db()
         self.assertEqual(sub.status, 'AB')
 
+    def test_targeted_preparation_disconnect_waits_for_same_judge_to_reconnect(self):
+        sub, handler = self.assigned()
+        handler.manual_only = True
+        handler._retry_request = (sub.pk, self.root.code, sub.language.key, 'source', handler.name, 1, [])
+        judges = handler.judges
+        other = self.handler(Judge.objects.create(name='other-remote', is_remote=True))
+        other.submit = Mock()
+        judges.register(other)
+        with self.captureOnCommitCallbacks(execute=True):
+            self.assertTrue(handler._retry_remote_submission(disconnected=True))
+        judges.retry_queued()
+        other.submit.assert_not_called()
+        self.assertIn(sub.pk, judges.node_map)
+        replacement = self.handler(self.remote)
+        replacement.manual_only = True
+        replacement.submit = Mock()
+        judges.register(replacement)
+        replacement.submit.assert_called_once_with(sub.pk, self.root.code, sub.language.key, 'source')
+
     def test_late_failure_packet_after_unlock_releases_slot_without_resurrecting_run(self):
         sub, handler = self.assigned()
         unlock_tests(self.root.pk)
@@ -561,11 +581,6 @@ class ManifestMigrationTests(RemoteFixtures, TransactionTestCase):
         Submission.objects.filter(pk=sub.pk).update(points=57, result='WA', time=0.25, memory=4096)
         fields = ('status', 'result', 'points', 'time', 'memory', 'batch_scoring')
         before = Submission.objects.filter(pk=sub.pk).values(*fields).get()
-        executor = MigrationExecutor(connection)
-        latest = executor.loader.graph.leaf_nodes()
-        try:
-            executor.migrate([('judge', '0259_judge_is_remote')])
-        finally:
-            MigrationExecutor(connection).migrate(latest)
+        replay_remote_migration('0260_problem_data_manifest')
         self.assertEqual(Submission.objects.filter(pk=sub.pk).values(*fields).get(), before)
         self.assertFalse(ProblemDataManifest.objects.exists())

@@ -140,6 +140,8 @@ class Judge(models.Model):
                                                  'even if its key is correct.'))
     is_disabled = models.BooleanField(verbose_name=_('disable judge'), default=False,
                                       help_text=_('Whether this judge should be removed from judging queue.'))
+    manual_only = models.BooleanField(verbose_name=_('manual selection only'), default=False,
+                                     help_text=_('Only accept new submissions explicitly sent to this judge.'))
     is_remote = models.BooleanField(verbose_name=_('remote judge'), default=False,
                                     help_text=_('Uses independent problem data. Remote judges cannot judge manually '
                                                 'managed problems or mirrors whose root is manually managed.'))
@@ -205,3 +207,4 @@ class Judge(models.Model):
         ordering = ['name']
         verbose_name = _('judge')
         verbose_name_plural = _('judges')
+        permissions = (('select_judge', 'Chọn máy chấm'),)

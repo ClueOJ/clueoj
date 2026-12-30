@@ -1006,6 +1006,25 @@ msgstr ""
 msgid "Any judge"
 msgstr ""
 
+msgid "Automatic"
+msgstr "Tự động"
+
+msgid "manual selection only"
+msgstr "Chỉ chấm khi được chọn"
+
+msgid "Only accept new submissions explicitly sent to this judge."
+msgstr "Chỉ nhận bài nộp mới khi người nộp chọn đích danh máy chấm này."
+
+#, python-format
+msgid "%(name)s (manual only)"
+msgstr "%(name)s (chỉ định)"
+
+msgid "Select a judge for this language."
+msgstr "Hãy chọn máy chấm cho ngôn ngữ này."
+
+msgid "The selected judge does not support this language."
+msgstr "Máy chấm đã chọn không hỗ trợ ngôn ngữ này."
+
 #: judge/forms.py:378 judge/models/tag.py:35
 msgid "Problem URL"
 msgstr "Link bài"

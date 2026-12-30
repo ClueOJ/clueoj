@@ -71,13 +71,14 @@ class JudgeAdmin(VersionAdmin):
     readonly_fields = ('created', 'online', 'start_time', 'ping', 'load', 'last_ip', 'runtimes', 'problems',
                        'is_disabled')
     fieldsets = (
-        (None, {'fields': ('name', 'auth_key', 'is_blocked', 'is_disabled', 'is_remote')}),
+        (None, {'fields': ('name', 'auth_key', 'is_blocked', 'is_disabled', 'is_remote', 'manual_only')}),
         (_('Description'), {'fields': ('description',)}),
         (_('Information'), {'fields': ('created', 'online', 'last_ip', 'start_time', 'ping', 'load')}),
         (_('Capabilities'), {'fields': ('runtimes',)}),
     )
-    list_display = ('name', 'online', 'is_remote', 'is_disabled', 'start_time', 'ping', 'load', 'last_ip')
-    list_filter = ('is_remote', 'online', 'is_disabled')
+    list_display = ('name', 'online', 'is_remote', 'manual_only', 'is_disabled', 'start_time', 'ping', 'load',
+                    'last_ip')
+    list_filter = ('is_remote', 'manual_only', 'online', 'is_disabled')
     actions = ('mark_local', 'mark_remote')
     ordering = ['-online', 'name']
     formfield_overrides = {
@@ -127,7 +128,7 @@ class JudgeAdmin(VersionAdmin):
 
     def get_readonly_fields(self, request, obj=None):
         if obj is not None and obj.online:
-            return self.readonly_fields + ('name', 'is_remote')
+            return self.readonly_fields + ('name', 'is_remote', 'manual_only')
         return self.readonly_fields
 
     def has_delete_permission(self, request, obj=None):

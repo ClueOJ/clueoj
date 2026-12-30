@@ -380,9 +380,12 @@ class ProblemSubmitForm(ModelForm):
     def clean(self):
         cleaned_data = super(ProblemSubmitForm, self).clean()
         language = cleaned_data.get('language')
-        remote_languages = self.remote_judge_languages.get(cleaned_data.get('judge'))
-        if language is not None and remote_languages is not None and language.pk not in remote_languages:
-            self.add_error('judge', _('The selected judge does not support this language.'))
+        if language is not None and 'judge' in cleaned_data:
+            judge = cleaned_data['judge']
+            if judge and language.pk not in self.judge_languages[judge]:
+                self.add_error('judge', _('The selected judge does not support this language.'))
+            elif not judge and language.pk in self.manual_language_ids:
+                self.add_error('judge', _('Select a judge for this language.'))
         self.check_submission()
         return cleaned_data
 
@@ -422,18 +425,28 @@ class ProblemSubmitForm(ModelForm):
                 except (zipfile.BadZipFile, KeyError):
                     pass
 
-    def __init__(self, *args, judge_choices=(), remote_judge_languages=None, **kwargs):
+    def __init__(self, *args, judges=(), **kwargs):
         super(ProblemSubmitForm, self).__init__(*args, **kwargs)
-        self.remote_judge_languages = remote_judge_languages or {}
+        self.judge_languages = {}
+        self.manual_language_ids = set()
         self.fields['language'].empty_label = None
         self.fields['language'].label_from_instance = attrgetter('display_name')
         self.fields['language'].queryset = Language.objects.filter(judges__online=True).distinct()
 
-        if judge_choices:
+        if judges:
+            choices = []
+            for judge in judges:
+                languages = [language.pk for language in judge.runtimes.all()]
+                self.judge_languages[judge.name] = languages
+                label = judge.name
+                if judge.manual_only:
+                    self.manual_language_ids.update(languages)
+                    label = _('%(name)s (manual only)') % {'name': judge.name}
+                choices.append((judge.name, label))
             self.fields['judge'].widget = Select2Widget(
-                attrs={'style': 'width: 150px', 'data-placeholder': _('Any judge')},
+                attrs={'style': 'width: 210px', 'data-placeholder': _('Automatic'), 'aria-label': _('Judge')},
             )
-            self.fields['judge'].choices = judge_choices
+            self.fields['judge'].choices = choices
 
     class Meta:
         model = Submission

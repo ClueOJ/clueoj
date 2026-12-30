@@ -812,17 +812,12 @@ class ProblemSubmit(LoginRequiredMixin, ProblemMixin, TitleMixin, SingleObjectFo
                 data['language'] = str(self.get_external_mapping_language(mapping).id)
             kwargs['data'] = data
 
-        if not self.has_external_problem() and self.object.is_editable_by(self.request.user):
+        if not self.has_external_problem() and self.request.user.has_perm('judge.select_judge'):
             judges = self.object.available_judges
             if self.contest_problem is not None:
                 participation = self.request.profile.current_contest
                 judges = judges.exclude(pk__in=participation.submission_banned_judges)
-            judges = list(judges.prefetch_related(Prefetch('runtimes', Language.objects.only('pk'))))
-            kwargs['judge_choices'] = [(judge.name, judge.name) for judge in judges]
-            kwargs['remote_judge_languages'] = {
-                judge.name: [language.pk for language in judge.runtimes.all()]
-                for judge in judges if judge.is_remote
-            }
+            kwargs['judges'] = judges.prefetch_related(Prefetch('runtimes', Language.objects.only('pk')))
 
         return kwargs
 
@@ -851,8 +846,14 @@ class ProblemSubmit(LoginRequiredMixin, ProblemMixin, TitleMixin, SingleObjectFo
                 form.initial['language'] = selected_language
         else:
             selected_language = None
+            languages = self.object.usable_languages
+            if form.manual_language_ids:
+                # A manual-only runtime must never enable an untargeted submission.
+                automatic_ids = {language.pk for language in languages}
+                form.manual_language_ids.difference_update(automatic_ids)
+                languages = self.object.allowed_languages.filter(pk__in=automatic_ids | form.manual_language_ids)
             form.fields['language'].queryset = (
-                self.object.usable_languages.order_by('name', 'key')
+                languages.order_by('name', 'key')
                 .prefetch_related(Prefetch('runtimeversion_set', RuntimeVersion.objects.order_by('priority')))
             )
 

@@ -25,6 +25,7 @@ class JudgeListTestCase(unittest.TestCase):
         judge = Mock()
         judge.name = name
         judge.is_disabled = False
+        judge.manual_only = False
         judge._working = 1 if working else False
         judge.working = working
         judge.load = 0
@@ -143,6 +144,20 @@ class JudgeListTestCase(unittest.TestCase):
 
         judge.submit.assert_called_once_with(43, 'regular', 'PY3', 'source')
         self.assertIn(42, judges.node_map)
+
+    def test_manual_judge_does_not_count_as_free_automatic_capacity(self):
+        judges = JudgeList()
+        busy = self.make_judge(name='busy', working=True)
+        idle = self.make_judge(name='idle')
+        manual = self.make_judge(name='manual')
+        manual.manual_only = True
+        manual.can_judge.return_value = False
+        judges.judges.update((busy, idle, manual))
+        judges.judge(42, 'problem', 'PY3', 'source', None, 3)
+        judges.retry_queued()
+        idle.submit.assert_not_called()
+        judges.remove(busy)
+        idle.submit.assert_called_once_with(42, 'problem', 'PY3', 'source')
 
     def test_last_free_judge_is_reserved_for_live_work_and_priority_contests(self):
         judges = JudgeList()

@@ -578,10 +578,11 @@ class Problem(models.Model):
         from judge.utils.remote_data import remote_manifest_for_problem
 
         target = self.mirror_root if self.is_mirror and self.mirror_root_id else self
-        local_judges = target.judges.filter(online=True, is_remote=False)
+        local_judges = target.judges.filter(online=True, is_remote=False, is_disabled=False, is_blocked=False)
         if remote_manifest_for_problem(self) is None:
             return local_judges
-        remote_judges = Judge.objects.filter(online=True, is_remote=True, is_disabled=False, supports_remote_data=True,
+        remote_judges = Judge.objects.filter(online=True, is_remote=True, is_disabled=False, is_blocked=False,
+                                             supports_remote_data=True,
                                              runtimes__in=self.allowed_languages.all())
         return Judge.objects.filter(Q(pk__in=local_judges) | Q(pk__in=remote_judges))
 
@@ -589,7 +590,8 @@ class Problem(models.Model):
     def usable_languages(self):
         # Bans affect dispatch only. A submission can wait in QU even when all
         # judges supporting its language are banned.
-        langs = self.allowed_languages.filter(judges__in=self._compatible_judges).distinct()
+        automatic = self._compatible_judges.filter(manual_only=False)
+        langs = self.allowed_languages.filter(judges__in=automatic).distinct()
         if not langs:
             # No online judge is explicitly assigned to this problem. If it
             # has an R2 READY snapshot the data can be restored on demand to
@@ -602,7 +604,8 @@ class Problem(models.Model):
             target = self.mirror_root if self.is_mirror and self.mirror_root_id else self
             usage = StorageProblemUsage.objects.filter(problem_id=target.pk).first()
             if usage and (usage.r2_status or '').upper() == 'READY':
-                langs = self.allowed_languages.filter(judges__online=True).distinct()
+                langs = self.allowed_languages.filter(judges__online=True, judges__manual_only=False,
+                                                      judges__is_disabled=False, judges__is_blocked=False).distinct()
         return langs
 
     def translated_name(self, language):

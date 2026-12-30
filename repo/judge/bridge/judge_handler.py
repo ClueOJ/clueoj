@@ -75,6 +75,7 @@ class JudgeHandler(ZlibPacketHandler):
         self.load = 1e100
         self.name = None
         self.is_disabled = False
+        self.manual_only = False
         self.batch_id = None
         self.in_batch = False
         self._stop_ping = threading.Event()
@@ -151,6 +152,9 @@ class JudgeHandler(ZlibPacketHandler):
 
         # Use the same spelling as the ban lists even on case-insensitive databases.
         self.name = judge.name
+        # register() can drain the queue before _connected() runs.
+        self.is_disabled = judge.is_disabled
+        self.manual_only = judge.manual_only
         return True
 
     @db.transaction.atomic
@@ -161,9 +165,6 @@ class JudgeHandler(ZlibPacketHandler):
         judge.supports_remote_data = CAPABILITY in self.capabilities
         judge.problems.set(Problem.objects.filter(code__in=list(self.problems.keys())))
         judge.runtimes.set(Language.objects.filter(key__in=list(self.executors.keys())))
-
-        # Cache is_disabled for faster access
-        self.is_disabled = judge.is_disabled
 
         # Delete now in case we somehow crashed and left some over from the last connection
         RuntimeVersion.objects.filter(judge=judge).delete()
@@ -230,7 +231,7 @@ class JudgeHandler(ZlibPacketHandler):
     def can_judge(self, problem, executor, judge_id=None, submission_id=None, *, selection=None):
         if executor not in self.executors:
             return False
-        if (judge_id and self.name != judge_id) or (not judge_id and self.is_disabled):
+        if self.is_disabled or (judge_id and self.name != judge_id) or (self.manual_only and not judge_id):
             return False
         selection = selection or JudgeSelection((self,))
         if problem not in self.problems and (CAPABILITY not in getattr(self, 'capabilities', ()) or
