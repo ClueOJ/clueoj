@@ -99,7 +99,7 @@
                             </li>
                         {% endif %}
                     {% endwith %}
-                    {% with testers=contest.testers.all() %}
+                    {% with testers=contest.recognized_testers.all() %}
                         {% if not contest.hide_problem_authors and testers %}
                             <li>
                                 {% trans trimmed count=testers|length, link_testers=link_users(testers) %}

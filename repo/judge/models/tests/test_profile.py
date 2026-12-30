@@ -446,6 +446,25 @@ class ProfileTestCase(CommonDataMixin, TestCase):
     def test_username(self):
         self.assertEqual(str(self.profile), self.profile.username)
 
+    def test_admin_allows_editing_but_not_adding_profiles(self):
+        self.client.defaults['HTTP_HOST'] = 'localhost'
+        self.client.force_login(self.users['superuser'])
+        add_url = reverse('admin:judge_profile_add')
+        self.assertEqual(self.client.get(add_url).status_code, 403)
+        self.assertEqual(self.client.post(add_url).status_code, 403)
+
+        index = self.client.get(reverse('admin:index'))
+        self.assertContains(index, reverse('admin:judge_profile_changelist'))
+        self.assertContains(index, reverse('admin:auth_user_add'))
+        self.assertNotContains(index, add_url)
+        for view in ('judge_profile_changelist', 'judge_contest_add'):
+            with self.subTest(view=view):
+                self.assertNotContains(self.client.get(reverse('admin:' + view)), add_url)
+
+        edit = self.client.get(reverse('admin:judge_profile_change', args=[self.profile.pk]))
+        self.assertContains(edit, 'name="_save"')
+        self.assertNotContains(edit, 'name="_addanother"')
+
     def test_organization(self):
         self.assertIsNone(self.users['superuser'].profile.organization)
         self.assertEqual(self.profile.organization, self.organizations['open'])

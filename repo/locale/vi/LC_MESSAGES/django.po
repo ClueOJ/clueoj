@@ -1266,6 +1266,12 @@ msgstr ""
 msgid "These users will be able to view the contest, but not edit it."
 msgstr "Những người này có thể xem kỳ thi nhưng không thể chỉnh sửa chúng."
 
+msgid "recognized testers"
+msgstr "Tester được ghi công"
+
+msgid "These users are thanked in the contest summary when author names are visible. This list does not affect access or participation."
+msgstr "Lời cảm ơn hiển thị khi bật “Hiển thị các cài đặt của kỳ thi” và tắt “Ẩn tác giả”. Danh sách này không ảnh hưởng đến quyền xem hay dự thi."
+
 #: judge/models/contest.py:85 judge/models/runtime.py:148
 msgid "description"
 msgstr "mô tả"

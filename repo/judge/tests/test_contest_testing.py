@@ -227,6 +227,50 @@ class ContestTestingTests(TestCase):
         self.assertTrue(self.contest.is_accessible_by(AnonymousUser()))
         self.assertFalse(self.contest.can_join)
 
+    def test_credit_alone_does_not_grant_access_or_prevent_live_participation(self):
+        self.contest.recognized_testers.add(self.regular.profile)
+        self.client.force_login(self.regular)
+        with self.at(self.opening):
+            self.assertFalse(self.contest.is_accessible_by(self.regular))
+            self.assertNotContains(self.client.get(self.detail), self.problem.name)
+            self.client.post(self.join_url)
+            self.assertFalse(self.contest.users.exists())
+        with self.at(self.public):
+            self.assertEqual(self.client.post(self.join_url).status_code, 302)
+            participation = self.contest.users.get(user=self.regular.profile)
+            self.assertTrue(participation.live)
+            self.assertEqual(self.submit(participation).status_code, 302)
+            self.assertEqual(participation.submissions.count(), 1)
+            rows, _ = contest_ranking_list(self.contest, [self.cp])
+            self.assertEqual([row.id for row in rows], [self.regular.profile.pk])
+
+    def test_summary_credits_are_independent_of_tester_access(self):
+        self.contest.testing_start_time = None
+        self.contest.show_short_display = True
+        self.contest.is_private = True
+        self.contest.save()
+        credited = create_user('credited_only')
+        self.contest.testers.add(self.regular.profile)
+        self.contest.recognized_testers.add(credited.profile)
+        self.assertFalse(self.contest.is_accessible_by(credited))
+        self.assertTrue(self.contest.is_spectating_tester(self.regular.profile))
+        self.assertTrue(self.contest.is_accessible_by(self.regular))
+        self.client.force_login(self.regular)
+        response = self.client.get(self.detail, HTTP_ACCEPT_LANGUAGE='en')
+        details = html.fromstring(response.content).get_element_by_id('details')
+        credits, = details.xpath('.//li[contains(., "Special thanks")]')
+        self.assertIn(credited.username, credits.text_content())
+        self.assertNotIn(self.regular.username, credits.text_content())
+
+        self.contest.hide_problem_authors = True
+        self.contest.save()
+        self.assertNotContains(self.client.get(self.detail, HTTP_ACCEPT_LANGUAGE='en'), 'Special thanks')
+        self.contest.hide_problem_authors = False
+        self.contest.save()
+        self.contest.recognized_testers.clear()
+        self.assertNotContains(self.client.get(self.detail, HTTP_ACCEPT_LANGUAGE='en'), 'Special thanks')
+        self.assertTrue(self.contest.testers.filter(pk=self.regular.profile.pk).exists())
+
     def test_form_round_trip_and_manual_reschedule(self):
         admin = create_user('early_admin', is_staff=True, is_superuser=True)
         self.client.force_login(admin)
@@ -243,6 +287,8 @@ class ContestTestingTests(TestCase):
                 data['start_time'] = later.strftime('%Y-%m-%d %H:%M:%S')
             else:
                 self.assertIn('testing_start_time_0', data)
+                self.assertTrue(form.xpath('.//select[@name="recognized_testers"]'))
+                data['recognized_testers'] = [self.regular.profile.pk]
                 data['start_time_0'] = later.strftime('%Y-%m-%d')
                 data['start_time_1'] = later.strftime('%H:%M:%S')
             with patch(target + '.schedule_contest_rescore') as rescore:
@@ -254,6 +300,8 @@ class ContestTestingTests(TestCase):
             self.assertEqual(self.contest.start_time, later)
             self.assertTrue(self.contest.private_contestants.filter(pk=self.early.profile.pk).exists())
             rescore.assert_called_once_with(self.contest)
+        self.assertEqual(list(self.contest.recognized_testers.all()), [self.regular.profile])
+        self.assertFalse(self.contest.testers.exists())
 
     def test_first_ac_keeps_submission_order_when_early_times_tie(self):
         first = ContestParticipation.objects.create(contest=self.contest, user=self.early.profile,

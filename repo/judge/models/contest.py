@@ -96,6 +96,11 @@ class Contest(models.Model):
     testers = models.ManyToManyField(Profile, help_text=_('These users will be able to view the contest, '
                                                           'but not edit it.'),
                                      blank=True, related_name='testers+')
+    recognized_testers = models.ManyToManyField(
+        Profile, verbose_name=_('recognized testers'), blank=True, related_name='+',
+        help_text=_('These users are thanked in the contest summary when author names are visible. '
+                    'This list does not affect access or participation.'),
+    )
     description = models.TextField(verbose_name=_('description'), blank=True)
     problems = models.ManyToManyField(Problem, verbose_name=_('problems'), through='ContestProblem')
     testing_start_time = models.DateTimeField(
@@ -562,7 +567,7 @@ class Contest(models.Model):
             pk__in=profile.organizations.all()).exists()
 
     def is_spectating_tester(self, profile):
-        # Invited competitors retain their LIVE row even if credited as testers.
+        # Invited competitors retain their LIVE row even if they are also testers.
         return profile is not None and profile.pk in self.tester_ids and not (
             self.testing_start_time and self.private_contestants.filter(pk=profile.pk).exists())
 
