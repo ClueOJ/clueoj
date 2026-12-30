@@ -269,7 +269,7 @@ else:
             'title': 'ClueOJ Admin',
             'menu': {
                 'top': 'wpadmin.menu.menus.BasicTopMenu',
-                'left': 'wpadmin.menu.custom.CustomModelLeftMenuWithDashboard',
+                'left': 'judge.admin.menu.AdminMenu',
             },
             'custom_menu': [
                 {

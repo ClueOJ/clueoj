@@ -73,6 +73,10 @@ class ProfileAdmin(NoBatchDeleteMixin, VersionAdmin):
     form = ProfileForm
     inlines = [WebAuthnInline]
 
+    def has_add_permission(self, request):
+        # Profiles are created through the user account workflow.
+        return False
+
     def get_queryset(self, request):
         return super(ProfileAdmin, self).get_queryset(request).select_related('user')
 
