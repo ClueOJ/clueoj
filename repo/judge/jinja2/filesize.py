@@ -33,4 +33,9 @@ def kbdetailformat(bytes):
 
 @registry.filter
 def kbsimpleformat(kb):
-    return _format_size(kb * 1024, lambda x, y: '%.0f%s' % (y, x or 'B'))
+    def compact(unit, value):
+        if unit == 'G':
+            return f'{value:g}G'
+        return f'{value:.0f}{unit or "B"}'
+
+    return _format_size(kb * 1024, compact)
